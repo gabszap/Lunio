@@ -211,8 +211,13 @@ export async function resolveMediaRef(
     label: a.title,
     language: a.language,
     codec: a.codec,
+    channels: a.channels || undefined,
+    bitrateKbps: typeof a.bitrateKbps === 'number' && a.bitrateKbps > 0 ? a.bitrateKbps : undefined,
     isDefault: a.isDefault,
   }));
+
+  const isBitmapSubCodec = (codec?: string) =>
+    Boolean(codec && /pgs|pgssub|dvd_sub|dvb_sub|xsub|dvdsub|vobsub|bitmap/i.test(codec));
 
   const subtitleTracks: SubtitleTrackRef[] = (data?.subtitles || []).map((s: any) => ({
     id: String(s.index),
@@ -220,7 +225,11 @@ export async function resolveMediaRef(
     label: s.title,
     language: s.language,
     codec: s.codec,
-    format: s.codec?.includes('ass') || s.codec?.includes('ssa') ? 'ass' : 'srt',
+    format: isBitmapSubCodec(s.codec)
+      ? 'unknown'
+      : s.codec?.includes('ass') || s.codec?.includes('ssa')
+      ? 'ass'
+      : 'srt',
     isForced: s.isForced,
     isDefault: s.isDefault,
   }));
@@ -260,7 +269,9 @@ export async function resolveMediaRef(
     filename: identity.filename || data?.rawTitle || undefined,
     title: data?.title || '',
     rawTitle: data?.rawTitle || '',
+    container: data?.container || undefined,
     duration: data?.duration || 0,
+    bitrateKbps: typeof data?.bitrateKbps === 'number' && data.bitrateKbps > 0 ? data.bitrateKbps : undefined,
     audioTracks,
     subtitleTracks,
     externalSubtitleSources,

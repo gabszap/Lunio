@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { MediaPlayerInstance } from '@vidstack/react';
 import type { VideoInfo } from '../../types/media';
 import { logger } from '../../lib/logger';
@@ -27,16 +27,19 @@ export function useVideoCodecNotice(args: {
 }) {
   const { playerRef, videoInfo, resolvedStreamUrl } = args;
   const [notice, setNotice] = useState<CodecNotice | null>(null);
+  // Se a pessoa já fechou o aviso neste vídeo, o detector em execução (videoWidth === 0) não deve reabri-lo
+  const dismissedRef = useRef(false);
 
   // 1) Pelas faixas
   useEffect(() => {
     setNotice(null);
+    dismissedRef.current = false;
     if (!videoInfo) return;
     let cancelled = false;
     void checkVideoSupport(videoInfo).then((support) => {
       const details = [videoInfo.profile, videoInfo.width && `${videoInfo.width}x${videoInfo.height}`].filter(Boolean).join(' · ');
       logger.info(`[Mídia] Vídeo: ${support.label}${details ? ` (${details})` : ''}`);
-      if (cancelled || support.supported !== false) return;
+      if (cancelled || dismissedRef.current || support.supported !== false) return;
       logger.warn(`[Mídia] Este navegador não decodifica ${support.label}: o som toca, mas a imagem pode não aparecer`);
       setNotice({
         title: t('Este vídeo pode não aparecer'),
@@ -55,6 +58,7 @@ export function useVideoCodecNotice(args: {
     if (!resolvedStreamUrl || resolvedStreamUrl.startsWith('youtube/')) return;
     const startedAt = Date.now();
     const timer = setInterval(() => {
+      if (dismissedRef.current) return clearInterval(timer);
       const el = getVideoElement(playerRef);
       if (el && el.readyState >= 2 && el.videoWidth > 0) return clearInterval(timer); // a imagem existe: nada a avisar
       if (el && el.readyState >= 2 && el.duration > 0 && el.videoWidth === 0) {
@@ -73,5 +77,11 @@ export function useVideoCodecNotice(args: {
     return () => clearInterval(timer);
   }, [resolvedStreamUrl]);
 
-  return { notice, dismiss: () => setNotice(null) };
+  return {
+    notice,
+    dismiss: () => {
+      dismissedRef.current = true;
+      setNotice(null);
+    },
+  };
 }

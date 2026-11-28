@@ -26,6 +26,7 @@ import { logger } from '../lib/logger';
 import { t } from '../lib/i18n';
 import { formatTime } from '../lib/chapters';
 import { syncManager } from '../lib/sync';
+import { subtitleManager } from '../lib/subtitles';
 import {
   BufferingOverlay,
   ReconnectingBanner,
@@ -56,6 +57,7 @@ import { useRoomSync } from './player/useRoomSync';
 import { useSubtitles } from './player/useSubtitles';
 import { ScreenStage } from './player/ScreenShare';
 import { useScreenShare } from './player/ScreenShareContext';
+import { VideoStatsOverlay } from './player/VideoStatsOverlay';
 
 export type { AspectMode } from './player/usePlayerPrefs';
 
@@ -215,6 +217,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   // Leitura das faixas ao mudar a fonte
   const [videoInfo, setVideoInfo] = useState<VideoInfo | null>(null);
+  const [mediaMeta, setMediaMeta] = useState<{ container?: string; bitrateKbps?: number } | null>(null);
+  const [showStats, setShowStats] = useState<boolean>(false);
   const { detectedChapters, isInspecting } = useMediaInspection({
     source,
     hasSource,
@@ -234,6 +238,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setParsedMetadata,
     setDuration,
     setVideoInfo,
+    setMediaMeta,
   });
   const codecNotice = useVideoCodecNotice({ playerRef, videoInfo, resolvedStreamUrl });
 
@@ -309,6 +314,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     audioOffsetRef,
     totalDurationRef,
     isExplicitSeekingRef,
+    pendingSeekRef: audio.pendingSeekRef,
     lastKnownTimeRef,
     wasPlayingBeforeSeekRef,
     handleSeekRef,
@@ -343,6 +349,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     wasPlayingBeforeAudioSwitchRef,
     wasPlayingBeforeSeekRef,
     pendingPlayRef,
+    pendingSeekRef: audio.pendingSeekRef,
     lastKnownTimeRef,
     isExplicitSeekingRef,
     handleSeekRef,
@@ -402,6 +409,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     handleToggleWatchParty,
     handleSubtitleDelayChange: prefs.handleSubtitleDelayChange,
     handleAudioDelayChange: prefs.handleAudioDelayChange,
+    onToggleStats: () => setShowStats((v) => !v),
   });
 
   const playerEvents = usePlayerEventHandlers({
@@ -677,8 +685,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         <SubtitlePreparingBadge label={activeSubtitle?.label} status={subs.subtitlePreparationStatus} />
       )}
 
-      {/* Falha na legenda obrigatória (Gating v8) */}
-      {subs.subtitleFailurePrompt && readiness.selectedSubtitle.required && (
+      {/* Falha na legenda obrigatória ou legenda bitmap sem suporte (PGS/VobSub) */}
+      {subs.subtitleFailurePrompt &&
+        (readiness.selectedSubtitle.required || subs.subtitleFailurePrompt.code === 'BITMAP_NOT_SUPPORTED') && (
         <SubtitleFailurePrompt
           prompt={subs.subtitleFailurePrompt}
           hasNext={Boolean(subs.findNextSubtitle())}
@@ -694,6 +703,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           onBack={onBack}
           onReconnect={() => {
             setPlaybackError(null);
+            isSwitchingAudioRef.current = false;
+            audioOffsetRef.current = 0;
+            subtitleManager.setTimeOffset(0);
+            audio.hlsModeRef.current = false;
+            audio.pendingSeekRef.current = null;
             const ytId = getYouTubeId(source.src);
             if (ytId) {
               setResolvedStreamUrl(`youtube/${ytId}`);
@@ -817,6 +831,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           bufferedRanges={bufferedRanges}
           isInspecting={isInspecting}
           parsedMetadata={parsedMetadata}
+          videoInfo={videoInfo}
           liveResolution={liveResolution}
           qualities={videoQualities}
           autoQuality={autoQuality}
@@ -872,9 +887,29 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           hasNext={queueSize > 0}
           viewerBehindSec={viewerBehindSec}
           onResync={isViewer ? handleViewerResync : undefined}
+          showStats={showStats}
+          onToggleStats={() => setShowStats((v) => !v)}
           onMenuOpenChange={handleMenuOpenChange}
         />
       </div>
+
+      <VideoStatsOverlay
+        open={showStats}
+        onClose={() => setShowStats(false)}
+        playerRef={playerRef}
+        videoInfo={videoInfo}
+        mediaMeta={mediaMeta}
+        activeAudioTrack={activeAudioTrack}
+        activeSubtitle={activeSubtitle}
+        resolvedStreamUrl={resolvedStreamUrl}
+        isRemuxStream={audio.isRemuxStream}
+        isYouTube={isYouTubeSource}
+        currentTime={currentTime}
+        duration={duration}
+        buffered={buffered}
+        bufferedRanges={bufferedRanges}
+        playbackRate={playbackRate}
+      />
 
       {/* Com os controles escondidos, sobra só uma linha fina de progresso (Player · Inativo) */}
       {!showControls && (

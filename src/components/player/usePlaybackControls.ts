@@ -35,6 +35,7 @@ export function usePlaybackControls(args: {
   wasPlayingBeforeAudioSwitchRef: MutableRefObject<boolean>;
   wasPlayingBeforeSeekRef: MutableRefObject<boolean>;
   pendingPlayRef: MutableRefObject<boolean>;
+  pendingSeekRef?: MutableRefObject<number | null>;
   lastKnownTimeRef: MutableRefObject<number>;
   isExplicitSeekingRef: MutableRefObject<boolean>;
   handleSeekRef: MutableRefObject<PlayerSeek>;
@@ -52,7 +53,7 @@ export function usePlaybackControls(args: {
     playerRef, source, title, mediaTitle, duration, currentTime, paused, muted, syncStatus,
     detectedChapters, detectedSubtitles, detectedAudioTracks, resumePrompt, remuxFrom,
     isSwitchingAudioRef, audioOffsetRef, wasPlayingBeforeAudioSwitchRef, wasPlayingBeforeSeekRef, pendingPlayRef,
-    lastKnownTimeRef, isExplicitSeekingRef, handleSeekRef,
+    pendingSeekRef, lastKnownTimeRef, isExplicitSeekingRef, handleSeekRef,
     setPaused, setCurrentTime, setIsBuffering, setResumePrompt, setSyncToast, setVolume, setMuted, setPlaybackRate, setVolumeBoost,
   } = args;
 
@@ -166,6 +167,7 @@ export function usePlaybackControls(args: {
       syncManager.emitSeek(targetTime);
     }
     setResumePrompt(null);
+    if (pendingSeekRef) pendingSeekRef.current = null;
     lastKnownTimeRef.current = targetTime;
     isExplicitSeekingRef.current = true;
     setTimeout(() => {

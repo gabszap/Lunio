@@ -128,6 +128,17 @@ interface RoomInternal {
   takenLinks: Array<LinkEntry & { at: number }>;
 }
 
+export interface RoomMediaRef {
+  url?: string;
+  fingerprint?: string;
+}
+
+const mediaReleaseListeners = new Set<(candidate: RoomMediaRef, activeMedias: RoomMediaRef[]) => void>();
+/** Registra quem precisa reagir quando uma mídia sai de uma sala (ex.: o HLS libera cache e lotes). */
+export function onRoomMediaReleased(listener: (candidate: RoomMediaRef, activeMedias: RoomMediaRef[]) => void) {
+  mediaReleaseListeners.add(listener);
+}
+
 /** O servidor dá `<id>_tab####` à segunda aba aberta pela mesma pessoa; o ban vale para o ID de verdade (todas as abas). */
 export const baseUserId = (id: string) => id.replace(/_tab\d{4}$/, '');
 
@@ -1105,11 +1116,34 @@ export class RoomManager {
     this.persistTimers.delete(roomId);
     this.lastPersisted.delete(roomId);
     const closedAt = Date.now();
+    const closedMedia: RoomMediaRef | undefined = room.media
+      ? { url: room.media.url, fingerprint: room.media.fingerprint }
+      : undefined;
     this.rooms.delete(roomId);
     this.closedRooms.set(roomId, closedAt);
+    this.releaseUnusedMediaHls(closedMedia);
     uploadIndex.closeRoom(roomId, closedAt); // persiste nos metadados: o prazo sobrevive ao restart
     this.track(this.store.remove(roomId)); // sala fechada não guarda nem a fila
     console.log(`[WatchParty] 🧹 Sala vazia "${roomId}" encerrada após ${EMPTY_ROOM_TTL_MS / 1000}s sem ninguém.`);
+  }
+
+  /** Notifica ouvintes (ex.: HLS compartilhado) quando uma mídia sai de uma sala, enviando as mídias ainda ativas. */
+  private releaseUnusedMediaHls(media: RoomMediaRef | undefined) {
+    if (!media?.url && !media?.fingerprint) return;
+    if (mediaReleaseListeners.size === 0) return;
+    const activeMedias: RoomMediaRef[] = [];
+    for (const active of this.rooms.values()) {
+      if (active.media) {
+        activeMedias.push({ url: active.media.url, fingerprint: active.media.fingerprint });
+      }
+    }
+    for (const listener of mediaReleaseListeners) {
+      try {
+        listener(media, activeMedias);
+      } catch {
+        // um ouvinte com defeito não impede o fechamento ou troca de mídia da sala
+      }
+    }
   }
 
   /** O Host antigo não voltou dentro da janela: o primeiro conectado assume (a regra de quando o Host sai). */
@@ -1695,6 +1729,9 @@ export class RoomManager {
           mediaUrl = known.url;
           ownerId = known.ownerId;
         }
+        const previousMedia: RoomMediaRef | undefined = currentRoom.media
+          ? { url: currentRoom.media.url, fingerprint: currentRoom.media.fingerprint }
+          : undefined;
         const newGeneration = (currentRoom.media?.generation || 0) + 1;
         currentRoom.media = {
           generation: newGeneration,
@@ -1727,6 +1764,12 @@ export class RoomManager {
         this.clearAutoPause(currentRoom);
         this.clearRoomPreview(currentRoom.roomId);
         console.log(`[WatchParty] 🎬 Nova mídia definida na sala "${currentRoom.roomId}": "${msg.media.title}"`);
+        if (
+          previousMedia &&
+          (previousMedia.url !== currentRoom.media.url || previousMedia.fingerprint !== currentRoom.media.fingerprint)
+        ) {
+          this.releaseUnusedMediaHls(previousMedia);
+        }
         // Trocou de vídeo: o envio que estava tocando (e mais nenhum item da sala) pode sair do disco
         pruneRoomUploads(currentRoom.roomId, this.referencedUploadIds(currentRoom.roomId));
         this.sendSystemChat(currentRoom, `🎬 ${clientSession.username} carregou: "${msg.media.title || 'Novo Vídeo'}"`);

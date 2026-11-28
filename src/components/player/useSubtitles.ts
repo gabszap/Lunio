@@ -169,7 +169,7 @@ export function useSubtitles(args: {
               selectedSubtitle: { ...prev.selectedSubtitle, ready: false, failed: true },
             }));
             const isRequired = readinessRef.current.selectedSubtitle.required;
-            if (isRequired) {
+            if (isRequired || err.code === 'BITMAP_NOT_SUPPORTED') {
               let friendlyMessage = err.message || t('Falha ao renderizar a faixa de legenda.');
               if (err.code === 'BITMAP_NOT_SUPPORTED') {
                 friendlyMessage = t('Formato de legenda baseado em imagem (PGS/VobSub) não é suportado pelo renderizador.');
@@ -205,15 +205,19 @@ export function useSubtitles(args: {
   }, [activeSubtitle]);
 
   // Ação de tentar próxima legenda disponível ao falhar a legenda obrigatória
-  // Próxima legenda do ranking que ainda não falhou (sem ranking, cai na ordem das faixas)
+  // Próxima legenda do ranking que ainda não falhou e é renderizável (sem ranking, cai na ordem das faixas)
   const findNextSubtitle = (): SubtitleTrack | null => {
     const failed = failedSubtitleIdsRef.current;
     const byId = new Map(detectedSubtitles.map((s) => [subtitleKey(s), s]));
     for (const id of rankedSubtitleIdsRef.current) {
       const track = byId.get(id);
-      if (track && !failed.has(id)) return track;
+      if (track && !track.unsupported && !failed.has(id)) return track;
     }
-    return detectedSubtitles.find((s) => !failed.has(subtitleKey(s)) && !rankedSubtitleIdsRef.current.includes(subtitleKey(s))) || null;
+    return (
+      detectedSubtitles.find(
+        (s) => !s.unsupported && !failed.has(subtitleKey(s)) && !rankedSubtitleIdsRef.current.includes(subtitleKey(s))
+      ) || null
+    );
   };
 
   const handleTryNextSubtitle = () => {
@@ -227,7 +231,6 @@ export function useSubtitles(args: {
         selectedSubtitle: {
           ...prev.selectedSubtitle,
           enabled: true,
-          required: true,
           ready: false,
           failed: false,
         },

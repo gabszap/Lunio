@@ -27,6 +27,7 @@ export interface SubtitleCandidate {
   language: string;
   format: SubtitleFormat;
   sourceFormat?: SubtitleFormat;
+  codec?: string;
   source: SubtitleSourceType;
   url?: string;
   trackId?: number;
@@ -70,6 +71,8 @@ export interface AudioTrackRef {
   label: string;
   language?: string;
   codec?: string;
+  channels?: string;
+  bitrateKbps?: number;
   isDefault?: boolean;
 }
 
@@ -109,6 +112,8 @@ export interface VideoInfo {
   pixFmt: string;
   width: number;
   height: number;
+  fps?: number;
+  bitrateKbps?: number;
 }
 
 export interface ResolvedMediaRef {
@@ -116,7 +121,9 @@ export interface ResolvedMediaRef {
   title: string;
   rawTitle?: string;
   filename?: string;
+  container?: string;
   duration?: number;
+  bitrateKbps?: number;
   size?: number;
   infoHash?: string;
   fileIndex?: number;
@@ -139,6 +146,8 @@ export type SubtitleTrack = {
   label: string;
   language: string;
   type: 'ass' | 'ssa' | 'vtt';
+  codec?: string;
+  unsupported?: boolean;
   default?: boolean;
   isForced?: boolean;
   index?: number;
@@ -161,6 +170,8 @@ export type AudioTrackOption = {
   label: string;
   language?: string;
   codec?: string;
+  channels?: string;
+  bitrateKbps?: number;
   isDefault?: boolean;
 };
 

@@ -54,3 +54,61 @@ test('H.264 comum não gera aviso', async ({ browser }) => {
   await expect(page.locator('#video-codec-notice')).toHaveCount(0);
   await context.close();
 });
+
+test('áudio principal em Dolby Digital (AC-3) aciona conversão automática via HLS sem precisar trocar de faixa', async ({ browser }) => {
+  const { context, page } = await newUser(browser);
+  try {
+    test.skip(!(await fixtureExists(page, 'audio-ac3.mkv')), 'o FFmpeg local não gerou audio-ac3.mkv');
+    const ac3Native = await canDecode(page, 'audio/mp4; codecs="ac-3"');
+
+    const hlsRequests: string[] = [];
+    page.on('request', (req) => {
+      if (req.url().includes('/api/hls/')) hlsRequests.push(req.url());
+    });
+
+    await createRoom(page, 'Ana', `${BASE}/audio-ac3.mkv`);
+
+    if (!ac3Native) {
+      // Sem suporte nativo a AC-3: aciona HLS compartilhado automaticamente (vídeo copiado + áudio AAC)
+      await expect.poll(() => hlsRequests.some((u) => u.includes('/api/hls/start')), { timeout: 20_000 }).toBe(true);
+      await expect.poll(() => hlsRequests.some((u) => /\.ts(\?|$)/.test(u)), { timeout: 25_000 }).toBe(true);
+      await expect.poll(async () => page.evaluate(() => document.querySelector('video')?.readyState ?? 0), { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+
+      // Reproduz com o áudio convertido e não exibe aviso de codec de vídeo incompatível
+      await page.evaluate(() => document.querySelector('video')?.play());
+      await expect.poll(async () => page.evaluate(() => document.querySelector('video')?.currentTime ?? 0), { timeout: 15_000 }).toBeGreaterThan(0.5);
+      await expect(page.locator('#video-codec-notice')).toHaveCount(0);
+    } else {
+      await expect.poll(async () => page.evaluate(() => document.querySelector('video')?.readyState ?? 0), { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+      expect(hlsRequests).toHaveLength(0);
+    }
+
+    // Topo exibe o codec real (H.264), seletor de áudio exibe DD + canais + bitrate + Padrão e a barra de membros recolhe/expande
+    await expect(page.locator('#player-ui-overlay')).toContainText('H.264');
+    await page.locator('#btn-audio-tracks-toggle').click();
+    const audioMenu = page.locator('#audio-tracks-popover-menu');
+    await expect(audioMenu).toBeVisible();
+    await expect(audioMenu).toContainText('DD');
+    await expect(audioMenu).toContainText('1.0');
+    await expect(audioMenu).toContainText('192 kbps');
+    await expect(audioMenu).toContainText('Padrão');
+    await page.keyboard.press('Escape');
+
+    // Tecla I abre e fecha o painel de estatísticas do vídeo (estilo mpv)
+    await page.keyboard.press('i');
+    const statsOverlay = page.locator('#video-stats-overlay');
+    await expect(statsOverlay).toBeVisible();
+    await expect(statsOverlay).toContainText('H.264');
+    await expect(statsOverlay).toContainText('320×180');
+    await page.keyboard.press('i');
+    await expect(statsOverlay).toHaveCount(0);
+
+    await expect(page.locator('#room-member-strip')).toBeVisible();
+    await page.locator('#btn-toggle-member-strip').click({ force: true });
+    await expect(page.locator('#room-member-strip')).toHaveCount(0);
+    await page.locator('#btn-toggle-member-strip').click({ force: true });
+    await expect(page.locator('#room-member-strip')).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});

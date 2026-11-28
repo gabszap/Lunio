@@ -47,7 +47,13 @@ export async function handleRemux(req: http.IncomingMessage, res: http.ServerRes
   // o download). Mesma geração e mesmo ponto = mesma mídia: reaproveita o FFmpeg e o que ele já gerou
   // em vez de matar o processo e recomeçar do `ss`.
   const existing = activeRemuxProcesses.get(remuxKey);
-  if (existing && existing.generation === generation && existing.seek === seekSeconds && existing.audio === audioTrack) {
+  if (
+    existing &&
+    existing.url === targetUrl &&
+    existing.generation === generation &&
+    existing.seek === seekSeconds &&
+    existing.audio === audioTrack
+  ) {
     if (existing.attach(req, res, rangeStart)) {
       console.log(`[MediaProxy] ⏯️ Reconexão do navegador: retomando remux existente a partir do byte ${rangeStart} [Geração ${generation}]`);
       return;
@@ -77,10 +83,12 @@ export async function handleRemux(req: http.IncomingMessage, res: http.ServerRes
   ];
 
   if (seekSeconds > 0) {
-    ffmpegArgs.push('-ss', seekSeconds.toFixed(2));
+    // `-noaccurate_seek` começa no keyframe de vídeo anterior (limitação inerente de `-c:v copy`), evitando descartar
+    // o áudio entre esse keyframe e `-ss` e impedindo o áudio de sair segundos adiantado em relação ao vídeo.
+    ffmpegArgs.push('-noaccurate_seek', '-ss', seekSeconds.toFixed(2));
   }
 
-  ffmpegArgs.push('-i', streamUrl);
+  ffmpegArgs.push('-copyts', '-i', streamUrl);
   ffmpegArgs.push('-map', '0:v:0');
 
   if (audioTrack !== null && audioTrack !== undefined && audioTrack !== '') {
@@ -90,7 +98,7 @@ export async function handleRemux(req: http.IncomingMessage, res: http.ServerRes
   }
 
   ffmpegArgs.push(
-    '-fflags', '+genpts+discardcorrupt',
+    '-fflags', '+discardcorrupt',
     '-c:v', 'copy',
     // HEVC em MP4 fragmentado: o Safari (e o MSE do Chrome) só reconhecem a etiqueta hvc1, não a hev1 que o FFmpeg grava
     ...(tracksCache.get(targetUrl)?.video?.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []),
@@ -98,8 +106,8 @@ export async function handleRemux(req: http.IncomingMessage, res: http.ServerRes
     '-ac', '2',
     '-b:a', '256k',
     '-af', 'aresample=async=1,volume=1.8',
-    '-avoid_negative_ts', 'make_zero',
-    '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+    '-start_at_zero',
+    '-movflags', 'frag_keyframe+empty_moov+default_base_moof+negative_cts_offsets',
     '-f', 'mp4',
     '-'
   );

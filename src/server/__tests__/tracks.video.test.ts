@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseTracks, parseVideoLine, videoLineForLog } from '../media/tracks';
+import { parseAudioChannels, parseTracks, parseVideoLine, videoLineForLog } from '../media/tracks';
 
 describe('parseVideoLine: lê o vídeo da saída do FFmpeg', () => {
   it('HEVC 10 bits com perfil', () => {
@@ -9,6 +9,7 @@ describe('parseVideoLine: lê o vídeo da saída do FFmpeg', () => {
       pixFmt: 'yuv420p10le',
       width: 3840,
       height: 2160,
+      fps: 24,
     });
   });
 
@@ -76,5 +77,101 @@ describe('videoLineForLog: a linha do vídeo para o journal', () => {
     expect(line).toContain('[url]');
     expect(line.length).toBeLessThanOrEqual(300);
     expect(videoLineForLog('Stream #0:0: Audio: mp3, 44100 Hz')).toBeNull();
+  });
+});
+
+describe('parseAudioChannels e detalhes de áudio/legenda em parseTracks', () => {
+  it('extrai layout de canais da linha do FFmpeg', () => {
+    expect(parseAudioChannels('Stream #0:1(eng): Audio: eac3, 48000 Hz, stereo, fltp, 256 kb/s')).toBe('2.0');
+    expect(parseAudioChannels('Stream #0:1(eng): Audio: ac3, 48000 Hz, 5.1(side), fltp, 640 kb/s')).toBe('5.1');
+    expect(parseAudioChannels('Stream #0:1(jpn): Audio: truehd, 48000 Hz, 7.1, s32')).toBe('7.1');
+    expect(parseAudioChannels('Stream #0:1(jpn): Audio: aac, 48000 Hz, mono, fltp')).toBe('1.0');
+    expect(parseAudioChannels('Stream #0:1(jpn): Audio: flac, 48000 Hz, 6 channels, s16')).toBe('5.1');
+  });
+
+  it('desambigua múltiplas legendas do mesmo idioma preservando o título original e numerando só empates', () => {
+    const out = [
+      "Input #0, matroska,webm, from 'ep1.mkv':",
+      '  Stream #0:0: Video: hevc (Main), yuv420p, 1920x1080',
+      '  Stream #0:1(eng): Audio: eac3, 48000 Hz, stereo, fltp (default)',
+      '    Metadata:',
+      '      title           : English Dub',
+      '  Stream #0:2(jpn): Audio: eac3, 48000 Hz, 5.1(side), fltp',
+      '    Metadata:',
+      '      title           : Japanese',
+      '  Stream #0:3(eng): Subtitle: ass (default)',
+      '    Metadata:',
+      '      title           : Some-Stuffs [Honorifics]',
+      '  Stream #0:4(eng): Subtitle: ass',
+      '    Metadata:',
+      '      title           : Localized',
+      '  Stream #0:5(eng): Subtitle: ass',
+      '  Stream #0:6(eng): Subtitle: ass',
+      '  Stream #0:7(eng): Subtitle: ass (forced)',
+    ].join('\n');
+
+    const res = parseTracks(out, 'https://exemplo.test/ep1.mkv', 'https://exemplo.test/ep1.mkv');
+    expect(res.audios.map((a) => ({ title: a.title, channels: a.channels, isDefault: a.isDefault }))).toEqual([
+      { title: '🇺🇸 Inglês · English Dub', channels: '2.0', isDefault: true },
+      { title: '🇯🇵 Japonês', channels: '5.1', isDefault: false },
+    ]);
+    expect(res.subtitles.map((s) => s.title)).toEqual([
+      '🇺🇸 Inglês · Some-Stuffs [Honorifics] [Completo]',
+      '🇺🇸 Inglês · Localized [Completo]',
+      '🇺🇸 Inglês [Completo] #1',
+      '🇺🇸 Inglês [Completo] #2',
+      '🇺🇸 Inglês [Forced]',
+    ]);
+  });
+
+  it('extrai bitrates de vídeo, áudio (linha e tag BPS) e bitrate geral do arquivo', () => {
+    const out = [
+      "Input #0, matroska,webm, from 'ep1.mkv':",
+      '  Duration: 00:23:44.10, start: 0.000000, bitrate: 4820 kb/s',
+      '  Stream #0:0: Video: hevc (Main 10), yuv420p10le(tv), 1920x1080, 23.98 fps (default)',
+      '    Metadata:',
+      '      BPS-eng         : 3900000',
+      '  Stream #0:1(eng): Audio: eac3, 48000 Hz, 5.1(side), fltp, 640 kb/s (default)',
+      '  Stream #0:2(jpn): Audio: dts (DTS-HD MA), 48000 Hz, 5.1(side), s24',
+      '    Metadata:',
+      '      BPS             : 1536000',
+    ].join('\n');
+
+    const res = parseTracks(out, 'https://exemplo.test/ep1.mkv', 'https://exemplo.test/ep1.mkv');
+    expect(res.bitrateKbps).toBe(4820);
+    expect(res.video).toMatchObject({ codec: 'hevc', fps: 23.98, bitrateKbps: 3900 });
+    expect(res.audios[0].bitrateKbps).toBe(640);
+    expect(res.audios[1].bitrateKbps).toBe(1536);
+  });
+
+  it('desambigua faixas de áudio duplicadas com mesmo título genérico e isola metadados de streams Data', () => {
+    const out = [
+      "Input #0, matroska,webm, from 'ep2.mkv':",
+      '  Stream #0:0: Video: h264 (High), yuv420p, 1920x1080, 23.98 fps',
+      '  Stream #0:1(eng): Audio: eac3, 48000 Hz, stereo, fltp (default)',
+      '    Metadata:',
+      '      title           : Stereo',
+      '  Stream #0:2(eng): Audio: ac3, 48000 Hz, stereo, fltp',
+      '    Metadata:',
+      '      title           : Stereo',
+      '  Stream #0:3(jpn): Audio: aac, 48000 Hz, stereo, fltp',
+      '  Stream #0:4(jpn): Audio: flac, 48000 Hz, stereo, s16',
+      '  Stream #0:5: Data: none',
+      '    Metadata:',
+      '      title           : Timecode Track',
+      '      BPS             : 9999999',
+    ].join('\n');
+
+    const res = parseTracks(out, 'https://exemplo.test/ep2.mkv', 'https://exemplo.test/ep2.mkv');
+    expect(res.audios.map((a) => a.title)).toEqual([
+      '🇺🇸 Inglês (Stereo) #1',
+      '🇺🇸 Inglês (Stereo) #2',
+      '🇯🇵 Japonês #1',
+      '🇯🇵 Japonês #2',
+    ]);
+    // Metadados do stream Data não vazam para a faixa de áudio anterior nem para o título global do vídeo
+    expect(res.audios[3].rawTitle).toBe('');
+    expect(res.audios[3].bitrateKbps).toBeUndefined();
+    expect(res.rawTitle).toBe('ep2.mkv');
   });
 });

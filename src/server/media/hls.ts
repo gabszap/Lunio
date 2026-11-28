@@ -5,6 +5,7 @@ import { BoundedCache } from '../cache';
 import { onCacheUnitRemoved, touchCacheFile } from '../cleanup';
 import { config } from '../config';
 import { spawnLimited } from '../limits';
+import { onRoomMediaReleased } from '../roomServer';
 import { ffmpegBin, getTools, killTree } from '../tools';
 import { FFMPEG_NET_ONLY } from './ffmpeg';
 import { HLS_CACHE_DIR } from './paths';
@@ -55,6 +56,8 @@ interface Batch {
 interface HlsMedia {
   id: string;
   sourceUrl: string;
+  /** Todas as URLs de origem que referenciaram esta entrada (útil quando duas salas compartilham o mesmo fingerprint). */
+  sourceUrls: Set<string>;
   dir: string;
   plan: HlsPlan;
   batches: Map<number, Batch[]>; // por faixa de áudio
@@ -66,7 +69,15 @@ const medias = new BoundedCache<HlsMedia>(100, 2 * 3600 * 1000);
 onCacheUnitRemoved((removed) => {
   medias.deleteWhere((_id, m) => path.resolve(m.dir) === path.resolve(removed));
 });
+// Quando uma sala fecha ou troca de vídeo, libera o HLS se nenhuma sala ativa continuar usando essa mídia
+onRoomMediaReleased((candidate, activeMedias) => {
+  releaseUnusedHls(candidate, activeMedias);
+});
 export const hlsStats = { batchesStarted: 0 };
+/** Serializa `startHls` por mídia para entradas simultâneas na sala não rodarem `readKeyframes` em paralelo nem sobrescreverem `medias`. */
+const startLocks = new Map<string, Promise<HlsMedia>>();
+/** Serializa `ensureCovered` por (mídia, áudio) para pedidos simultâneos não iniciarem lotes duplicados durante o await do resolver. */
+const ensureLocks = new Map<string, Promise<void>>();
 
 const mediaId = (key: string) => crypto.createHash('sha1').update(key).digest('hex').slice(0, 16);
 const audioDir = (m: HlsMedia, audio: number) => path.join(m.dir, `a${audio}`);
@@ -119,24 +130,43 @@ export async function startHls(params: { url: string; audio: number; fingerprint
   const id = mediaId(fingerprint && fingerprint.length > 3 ? fingerprint : url);
   let media = medias.get(id);
   if (!media) {
-    const dir = path.join(HLS_CACHE_DIR, id);
-    fs.mkdirSync(dir, { recursive: true });
-    const planFile = path.join(dir, 'plan.json');
-    let plan: HlsPlan | null = null;
-    try {
-      plan = JSON.parse(fs.readFileSync(planFile, 'utf-8')) as HlsPlan;
-    } catch {
-      // primeira vez para esta mídia
+    let pending = startLocks.get(id);
+    if (!pending) {
+      pending = (async () => {
+        const existing = medias.get(id);
+        if (existing) return existing;
+        const dir = path.join(HLS_CACHE_DIR, id);
+        fs.mkdirSync(dir, { recursive: true });
+        const planFile = path.join(dir, 'plan.json');
+        let plan: HlsPlan | null = null;
+        try {
+          plan = JSON.parse(fs.readFileSync(planFile, 'utf-8')) as HlsPlan;
+        } catch {
+          // primeira vez para esta mídia
+        }
+        if (!plan || Math.abs(plan.duration - tracks.duration) > 1) {
+          const { keyframes, videoCodec } = await readKeyframes(finalUrl);
+          if (!/V_MPEG4\/ISO\/AVC/i.test(videoCodec)) throw new HlsError('unsupported_codec', 501, 'Só vídeo H.264 usa HLS.');
+          plan = buildPlan(keyframes, tracks.duration);
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(planFile, JSON.stringify(plan));
+        }
+        const already = medias.get(id);
+        if (already) return already;
+        const created: HlsMedia = { id, sourceUrl: url, sourceUrls: new Set([url]), dir, plan, batches: new Map() };
+        medias.set(id, created);
+        return created;
+      })();
+      startLocks.set(id, pending);
+      const cleanup = () => {
+        if (startLocks.get(id) === pending) startLocks.delete(id);
+      };
+      pending.then(cleanup, cleanup);
     }
-    if (!plan || Math.abs(plan.duration - tracks.duration) > 1) {
-      const { keyframes, videoCodec } = await readKeyframes(finalUrl);
-      if (!/V_MPEG4\/ISO\/AVC/i.test(videoCodec)) throw new HlsError('unsupported_codec', 501, 'Só vídeo H.264 usa HLS.');
-      plan = buildPlan(keyframes, tracks.duration);
-      fs.writeFileSync(planFile, JSON.stringify(plan));
-    }
-    media = { id, sourceUrl: url, dir, plan, batches: new Map() };
-    medias.set(id, media);
+    media = await pending;
   }
+  media.sourceUrl = url;
+  media.sourceUrls.add(url);
   fs.mkdirSync(audioDir(media, audio), { recursive: true });
   touchCacheFile(media.dir);
   return { id, playlist: `/api/hls/${id}/${audio}/index.m3u8` };
@@ -188,6 +218,10 @@ async function startBatch(media: HlsMedia, audio: number, start: number): Promis
   removeWorkFiles(dir);
 
   const streamUrl = await resolveFinalCdnUrl(media.sourceUrl);
+  // A entrada pode ter sido liberada enquanto o resolver aguardava rede: evita subir FFmpeg órfão
+  if (medias.get(media.id) !== media) {
+    throw new HlsError('unknown_media', 404, 'Mídia não registrada (recarregue).');
+  }
   const b0 = plan.boundaries[start];
   const times = plan.boundaries.slice(start + 1, end).map((t) => (t - b0).toFixed(3));
   const args = [
@@ -284,19 +318,35 @@ async function startBatch(media: HlsMedia, audio: number, start: number): Promis
   return batch;
 }
 
-/** Garante que o segmento `index` exista ou esteja sendo produzido. */
+/** Garante que o segmento `index` exista ou esteja sendo produzido (serializado por mídia/áudio). */
 async function ensureCovered(media: HlsMedia, audio: number, index: number) {
-  if (fs.existsSync(finalFile(media, audio, index))) return;
-  const live = liveBatches(media, audio);
-  const covering = live.find((b) => index >= b.start && index < b.end && index - b.frontier <= MAX_WAIT_AHEAD && index >= b.frontier - 1);
-  if (covering) return;
-  // Dois lotes por faixa: o mais antigo cede lugar (o ponto de reprodução mudou)
-  if (live.length >= MAX_BATCHES_PER_STREAM) {
-    const oldest = live[0];
-    oldest.killed = true;
-    if (oldest.proc) killTree(oldest.proc);
+  const key = `${media.id}:${audio}`;
+  const prev = ensureLocks.get(key) || Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const tail = prev.then(() => gate);
+  ensureLocks.set(key, tail);
+  await prev;
+  try {
+    if (medias.get(media.id) !== media) return;
+    if (fs.existsSync(finalFile(media, audio, index))) return;
+    const live = liveBatches(media, audio);
+    const covering = live.find((b) => index >= b.start && index < b.end && index - b.frontier <= MAX_WAIT_AHEAD && index >= b.frontier - 1);
+    if (covering) return;
+    // Dois lotes por faixa: o mais antigo cede lugar (o ponto de reprodução mudou)
+    if (live.length >= MAX_BATCHES_PER_STREAM) {
+      const oldest = live[0];
+      oldest.killed = true;
+      oldest.alive = false;
+      if (oldest.proc) killTree(oldest.proc);
+    }
+    await startBatch(media, audio, index);
+  } finally {
+    release();
+    if (ensureLocks.get(key) === tail) ensureLocks.delete(key);
   }
-  await startBatch(media, audio, index);
 }
 
 /** Caminho do segmento pronto (espera ele sair do FFmpeg se for preciso). */
@@ -315,12 +365,15 @@ export async function getSegmentFile(id: string, audio: number, index: number): 
     if (ahead < n && !fs.existsSync(finalFile(media, audio, ahead))) {
       const live = liveBatches(media, audio);
       if (live.length < MAX_BATCHES_PER_STREAM && !live.some((b) => ahead >= b.start && ahead < b.end)) {
-        void startBatch(media, audio, ahead).catch(() => {});
+        void ensureCovered(media, audio, ahead).catch(() => {});
       }
     }
     const deadline = Date.now() + SEGMENT_WAIT_MS;
     let retried = false;
     while (!fs.existsSync(file)) {
+      if (medias.get(id) !== media) {
+        throw new HlsError('unknown_media', 404, 'Mídia não registrada (recarregue).');
+      }
       if (Date.now() > deadline) throw new HlsError('timeout', 504, 'O segmento demorou demais.');
       const stillWorking = liveBatches(media, audio).some((b) => index >= b.start && index < b.end);
       if (!stillWorking && !fs.existsSync(file)) {
@@ -336,9 +389,68 @@ export async function getSegmentFile(id: string, audio: number, index: number): 
   return file;
 }
 
+export interface HlsMediaRef {
+  url?: string;
+  fingerprint?: string;
+}
+
+function matchesHlsMedia(m: HlsMedia, ref: HlsMediaRef): boolean {
+  if (ref.url && (m.sourceUrl === ref.url || m.sourceUrls.has(ref.url))) return true;
+  if (ref.fingerprint && ref.fingerprint.length > 3 && m.id === mediaId(ref.fingerprint)) return true;
+  return false;
+}
+
+/**
+ * Encerra lotes FFmpeg em andamento e remove o cache em disco das entradas HLS ligadas a `candidate`
+ * que não estejam mais referenciadas por nenhuma mídia em `activeMedias` (por URL ou fingerprint).
+ */
+export function releaseUnusedHls(candidate: HlsMediaRef, activeMedias: HlsMediaRef[] = []): number {
+  if (!candidate.url && !(candidate.fingerprint && candidate.fingerprint.length > 3)) return 0;
+  const targets: HlsMedia[] = [];
+  for (const m of medias.values()) {
+    if (!matchesHlsMedia(m, candidate)) continue;
+    if (activeMedias.some((active) => matchesHlsMedia(m, active))) continue;
+    targets.push(m);
+  }
+  for (const media of targets) {
+    medias.delete(media.id);
+    for (const list of media.batches.values()) {
+      for (const batch of list) {
+        batch.killed = true;
+        if (batch.alive && batch.proc) killTree(batch.proc);
+      }
+    }
+    media.batches.clear();
+    const removeDir = () => {
+      try {
+        fs.rmSync(media.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } catch {
+        // No Windows o FFmpeg recém-encerrado pode levar alguns ms para soltar o arquivo; o sweep limpa depois
+      }
+    };
+    removeDir();
+    if (fs.existsSync(media.dir)) {
+      const t = setTimeout(removeDir, 600);
+      t.unref();
+    }
+    console.log(`[HLS] Cache e lotes da mídia ${media.id} liberados (nenhuma sala ativa).`);
+  }
+  return targets.length;
+}
+
+/**
+ * Encerra lotes FFmpeg em andamento e remove o cache em disco das entradas HLS ligadas a `sourceUrl`.
+ */
+export function releaseHlsForUrl(sourceUrl: string): number {
+  if (!sourceUrl) return 0;
+  return releaseUnusedHls({ url: sourceUrl });
+}
+
 /** Só para testes. */
 export function resetHlsForTests() {
   for (const m of medias.values()) for (const list of m.batches.values()) for (const b of list) if (b.proc) killTree(b.proc);
   medias.clear();
+  startLocks.clear();
+  ensureLocks.clear();
   hlsStats.batchesStarted = 0;
 }

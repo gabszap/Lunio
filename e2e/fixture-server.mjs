@@ -175,13 +175,34 @@ for (const [name, videoArgs] of Object.entries(codecFiles)) {
   }
 }
 
+// H.264 com áudio principal em Dolby Digital (AC-3): testa a conversão automática para AAC via HLS compartilhado
+const ac3File = path.join(dir, 'audio-ac3.mkv');
+if (!fs.existsSync(ac3File)) {
+  const r = spawnSync(
+    process.env.FFMPEG_PATH || 'ffmpeg',
+    [
+      '-hide_banner', '-v', 'error', '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=duration=12:size=320x180:rate=15',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=12',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '15',
+      '-c:a', 'ac3', '-b:a', '192k', '-metadata:s:a:0', 'language=eng',
+      '-shortest', ac3File,
+    ],
+    { encoding: 'utf-8' }
+  );
+  if (r.status !== 0) {
+    fs.rmSync(ac3File, { force: true });
+    console.warn('Sem audio-ac3.mkv (o FFmpeg não tem o encoder ac3): o teste de áudio incompatível será pulado.');
+  }
+}
+
 http
   .createServer((req, res) => {
     if (req.url === '/ready') return void res.end('ok');
     const name = path.basename((req.url || '').split('?')[0]);
-    const codecFile = codecFiles[name] ? path.join(dir, name) : null;
-    if (codecFile && !fs.existsSync(codecFile)) return void res.writeHead(404).end();
-    const served = codecFile || ({ 'legendas.mkv': subsFile, 'legendas-srt.mkv': srtMkvFile, 'externa.srt': srtFile, 'externa.vtt': vttFile, 'capitulos.mkv': chaptersFile }[name] || file);
+    const optionalFile = codecFiles[name] ? path.join(dir, name) : name === 'audio-ac3.mkv' ? ac3File : null;
+    if (optionalFile && !fs.existsSync(optionalFile)) return void res.writeHead(404).end();
+    const served = optionalFile || ({ 'legendas.mkv': subsFile, 'legendas-srt.mkv': srtMkvFile, 'externa.srt': srtFile, 'externa.vtt': vttFile, 'capitulos.mkv': chaptersFile }[name] || file);
     const contentType = name === 'externa.srt' ? 'application/x-subrip; charset=utf-8' : name === 'externa.vtt' ? 'text/vtt; charset=utf-8' : 'video/x-matroska';
     res.setHeader('Access-Control-Allow-Origin', '*');
     const st = fs.statSync(served);

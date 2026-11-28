@@ -34,12 +34,13 @@ export function usePlayerShortcuts(a: {
   handleToggleWatchParty: () => void;
   handleSubtitleDelayChange: (delay: number) => void;
   handleAudioDelayChange: (delay: number) => void;
+  onToggleStats?: () => void;
 }) {
   const {
     currentTime, duration, volume, muted, paused, activeSubtitle, detectedSubtitles, isFullscreen, syncStatus, skippableChapter, isYouTube = false, onSkipVote,
     subtitleDelay, audioDelay, lastKnownTimeRef, setSyncToast, setActiveSubtitle, triggerFullscreenVisuals,
     handlePlayToggle, handleSeek, handleVolumeChange, handleMuteToggle, handleFullscreenToggle, handleToggleAspect,
-    handleToggleWatchParty, handleSubtitleDelayChange, handleAudioDelayChange,
+    handleToggleWatchParty, handleSubtitleDelayChange, handleAudioDelayChange, onToggleStats,
   } = a;
 
   // Keyboard navigation shortcuts
@@ -131,12 +132,17 @@ export function usePlayerShortcuts(a: {
           e.preventDefault();
           handleToggleWatchParty();
           break;
+        case 'KeyI':
+          if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) break;
+          e.preventDefault();
+          onToggleStats?.();
+          break;
         case 'KeyC':
           e.preventDefault();
           if (activeSubtitle) {
             setActiveSubtitle(null);
           } else if (detectedSubtitles.length > 0) {
-            setActiveSubtitle(detectedSubtitles[0]);
+            setActiveSubtitle(detectedSubtitles.find((s) => !s.unsupported) || detectedSubtitles[0]);
           }
           break;
         case 'KeyG':
@@ -178,5 +184,6 @@ export function usePlayerShortcuts(a: {
     audioDelay,
     handleSubtitleDelayChange,
     handleAudioDelayChange,
+    onToggleStats,
   ]);
 }

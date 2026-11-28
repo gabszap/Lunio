@@ -25,6 +25,8 @@ interface SettingsMenuProps {
   onAutoSkipIntroChange?: (on: boolean) => void;
   /** Espectadores não mudam a velocidade da sala. */
   canChangeRate?: boolean;
+  showStats?: boolean;
+  onToggleStats?: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   disabled?: boolean;
@@ -54,6 +56,8 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   autoSkipIntro = false,
   onAutoSkipIntroChange,
   canChangeRate = true,
+  showStats = false,
+  onToggleStats,
   open,
   onOpenChange,
   disabled = false,
@@ -202,7 +206,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
             title={t('Volume boost')}
             value={`${volumeBoost}%`}
             description={t('Amplifica streams com áudio baixo.')}
-            last
+            last={!onToggleStats}
           >
             <Slider
               id="slider-volume-boost"
@@ -221,6 +225,26 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
               ))}
             </ChipRow>
           </MenuSection>
+
+          {onToggleStats && (
+            <>
+              <MenuDivider />
+              <MenuSection
+                title={t('Estatísticas do vídeo')}
+                description={t('Mostra codec, resolução, bitrate, áudio e buffer (atalho I).')}
+                last
+              >
+                <ChipRow gap="tight">
+                  <Chip selected={!showStats} onClick={() => showStats && onToggleStats()}>
+                    {t('Desligado')}
+                  </Chip>
+                  <Chip selected={showStats} onClick={() => !showStats && onToggleStats()}>
+                    {t('Ligado')}
+                  </Chip>
+                </ChipRow>
+              </MenuSection>
+            </>
+          )}
         </MenuPanel>
       )}
     </div>

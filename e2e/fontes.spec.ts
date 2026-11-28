@@ -158,14 +158,14 @@ test.describe('Streams no detalhe (Onde assistir)', () => {
     await expect(page.getByRole('heading', { name: 'Onde assistir' })).toBeVisible();
     const h264 = page.getByRole('button', { name: /Filme\.1080p\.H264\.mkv/ });
     await expect(h264).toBeVisible();
-    await expect(h264).toContainText('Toca');
-    // A ordem é Toca, Pode falhar: o H.264 vem antes do HEVC
+    await expect(h264).toContainText('Compatível');
+    // A ordem é Compatível antes de Vídeo pode falhar: o H.264 vem antes do HEVC
     const names = await page.locator('section', { has: page.getByRole('heading', { name: 'Onde assistir' }) }).getByRole('button').allTextContents();
     expect(names.findIndex((n) => /H264/.test(n))).toBeLessThan(names.findIndex((n) => /HEVC/.test(n)));
     // O que o addon avisa que não é para navegador fica atrás de "Mostrar o resto"
     await expect(page.getByRole('button', { name: /Filme\.720p\.mkv/ })).toHaveCount(0);
     await page.getByRole('button', { name: /Mostrar o resto/ }).click();
-    await expect(page.getByRole('button', { name: /Filme\.720p\.mkv/ })).toContainText('Não toca');
+    await expect(page.getByRole('button', { name: /Filme\.720p\.mkv/ })).toContainText('Incompatível');
     // A URL do stream nunca aparece
     expect(await page.content()).not.toContain('127.0.0.1:3101');
 

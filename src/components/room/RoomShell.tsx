@@ -95,6 +95,7 @@ export const RoomShell: React.FC<RoomShellProps> = ({
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [screenMenuOpen, setScreenMenuOpen] = useState(false);
   const [focusMemberId, setFocusMemberId] = useState<string | null>(null);
+  const [membersCollapsed, setMembersCollapsed] = useState(false);
   const screenShare = useScreenShare();
 
   useEffect(() => {
@@ -250,6 +251,8 @@ export const RoomShell: React.FC<RoomShellProps> = ({
               currentUserId={currentUser.id}
               roomState={roomState}
               onSelectMember={handleSelectMember}
+              collapsed={membersCollapsed}
+              onToggleCollapse={() => setMembersCollapsed((v) => !v)}
             />
           )}
 

@@ -43,6 +43,7 @@ export function useNativeVideoEvents(args: {
   audioOffsetRef: MutableRefObject<number>;
   totalDurationRef: MutableRefObject<number>;
   isExplicitSeekingRef: MutableRefObject<boolean>;
+  pendingSeekRef?: MutableRefObject<number | null>;
   lastKnownTimeRef: MutableRefObject<number>;
   wasPlayingBeforeSeekRef: MutableRefObject<boolean>;
   handleSeekRef: MutableRefObject<(time: number) => void>;
@@ -58,7 +59,7 @@ export function useNativeVideoEvents(args: {
 }) {
   const {
     playerRef, resolvedStreamUrl, source, resumePrompt,
-    isSwitchingAudioRef, audioOffsetRef, totalDurationRef, isExplicitSeekingRef, lastKnownTimeRef, wasPlayingBeforeSeekRef,
+    isSwitchingAudioRef, audioOffsetRef, totalDurationRef, isExplicitSeekingRef, pendingSeekRef, lastKnownTimeRef, wasPlayingBeforeSeekRef,
     handleSeekRef, currentChapterRef, normalizedChaptersRef,
     setBuffered, setBufferedRanges, setCurrentTime, setPaused, setIsBuffering, setResumePrompt, setLiveResolution,
   } = args;
@@ -151,7 +152,7 @@ export function useNativeVideoEvents(args: {
     };
 
     const onNativeTimeUpdate = () => {
-      if (!videoEl) return;
+      if (!videoEl || pendingSeekRef?.current != null) return;
       const vidCurTime = videoEl.currentTime || 0;
       const actualTotalTime = isSwitchingAudioRef.current
         ? vidCurTime + audioOffsetRef.current

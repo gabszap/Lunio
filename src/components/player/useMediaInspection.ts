@@ -2,6 +2,7 @@ import { useEffect, useState, type Dispatch, type MutableRefObject, type SetStat
 import type { AudioTrackOption, Chapter, SubtitleTrack, VideoInfo } from '../../types/media';
 import { formatTime } from '../../lib/chapters';
 import { apiFetch } from '../../lib/access';
+import { checkAudioSupport } from '../../lib/audioSupport';
 import { logger } from '../../lib/logger';
 import { isRemoteSource } from '../../lib/linkId';
 import { getYouTubeId, resolveMediaRef } from '../../lib/media';
@@ -35,10 +36,11 @@ export function useMediaInspection(args: {
   setParsedMetadata: Dispatch<SetStateAction<any>>;
   setDuration: Dispatch<SetStateAction<number>>;
   setVideoInfo: Dispatch<SetStateAction<VideoInfo | null>>;
+  setMediaMeta?: Dispatch<SetStateAction<{ container?: string; bitrateKbps?: number } | null>>;
 }) {
   const {
     source, hasSource, title, autoPlay, initialChapters, initialSubtitles, initialAudioTracks, audio, subs,
-    currentChapterRef, pendingPlayRef, totalDurationRef, setPlaybackError, setResumePrompt, setMediaTitle, setParsedMetadata, setDuration, setVideoInfo,
+    currentChapterRef, pendingPlayRef, totalDurationRef, setPlaybackError, setResumePrompt, setMediaTitle, setParsedMetadata, setDuration, setVideoInfo, setMediaMeta,
   } = args;
   const { setResolvedStreamUrl, setDetectedAudioTracks, setActiveAudioTrack } = audio;
   const { setDetectedSubtitles, resetSubtitleState, applyResolvedSubtitles, applyLocalSubtitles } = subs;
@@ -55,6 +57,7 @@ export function useMediaInspection(args: {
     let isCancelled = false;
     setPlaybackError(null);
     setVideoInfo(null);
+    setMediaMeta?.(null);
     resetSubtitleState();
     currentChapterRef.current = null;
     pendingPlayRef.current = false;
@@ -148,6 +151,11 @@ export function useMediaInspection(args: {
           sessionManager.createSession(resolvedMedia, 0);
 
           setVideoInfo(resolvedMedia.video ?? null);
+          setMediaMeta?.({
+            container: resolvedMedia.container,
+            bitrateKbps: resolvedMedia.bitrateKbps,
+          });
+          audio.videoCodecRef.current = resolvedMedia.video?.codec ?? null;
 
           if (resolvedMedia.title) {
             setMediaTitle(resolvedMedia.title);
@@ -168,6 +176,8 @@ export function useMediaInspection(args: {
             label: a.label,
             language: a.language,
             codec: a.codec,
+            channels: a.channels,
+            bitrateKbps: a.bitrateKbps,
             isDefault: a.isDefault,
           }));
 
@@ -191,6 +201,11 @@ export function useMediaInspection(args: {
             setDetectedAudioTracks(audios);
             setActiveAudioTrack(audios[0]);
             logger.info(`[Mídia] ${audios.length} ${audios.length === 1 ? 'faixa' : 'faixas'} de áudio`);
+            const primaryAudio = checkAudioSupport(audios[0].codec);
+            if (primaryAudio.supported === false) {
+              logger.info(`[Áudio] Faixa principal em ${primaryAudio.label} não é suportada por este navegador; convertendo áudio para AAC`);
+              audio.handleAudioTrackChange(audios[0], { auto: true });
+            }
           } else {
             setDetectedAudioTracks(initialAudioTracks);
           }

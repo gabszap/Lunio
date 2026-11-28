@@ -74,6 +74,7 @@ SIMPLE_BLOCK_ID = 0xA3
 BLOCK_DURATION_ID = 0x9B
 
 RANGE_HEADER_SIZE = 64
+MAX_TRACKS_BYTES = 16 * 1024 * 1024
 MAX_CUES_BYTES = 64 * 1024 * 1024
 MAX_BLOCK_BYTES = 8 * 1024 * 1024
 MAX_CUE_ENTRIES = 1_000_000
@@ -146,16 +147,21 @@ def parse_seekhead(data: bytes, seekhead: dict[str, Any]) -> dict[int, int]:
 
 
 def discover_seekhead(head: bytes) -> tuple[dict[str, Any] | None, dict[int, int]]:
-    """Localiza e analisa o elemento SeekHead principal no buffer inicial."""
+    """Localiza e combina todas as entradas de SeekHead presentes no buffer inicial."""
     candidates = [c for c in segment_children(head) if c["id"] == SEEKHEAD_ID]
+    primary: dict[str, Any] | None = None
+    merged: dict[int, int] = {}
     for candidate in candidates:
         try:
             seeks = parse_seekhead(head, candidate)
             if seeks:
-                return candidate, seeks
+                if primary is None:
+                    primary = candidate
+                for elem_id, pos in seeks.items():
+                    merged.setdefault(elem_id, pos)
         except Exception:
             continue
-    return None, {}
+    return primary, merged
 
 
 def parse_attachments(data: bytes) -> list[dict[str, Any]]:
@@ -316,21 +322,71 @@ def parse_track_entry(data: bytes, start: int, end: int) -> dict[str, Any]:
     return info
 
 
+def _parse_tracks_entries(data: bytes, candidate: dict[str, Any]) -> list[dict[str, Any]]:
+    entries = []
+    for element in iter_elements(data, candidate["content_start"], candidate["content_end"]):
+        if element["id"] == TRACK_ENTRY_ID:
+            entries.append(parse_track_entry(data, element["content_start"], element["content_end"]))
+    return entries
+
+
 def find_tracks(head: bytes) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Localiza o elemento Tracks e retorna a lista de faixas presentes no MKV."""
+    """Localiza o elemento Tracks no buffer inicial e retorna a lista de faixas presentes no MKV."""
     candidates = [c for c in segment_children(head) if c["id"] == TRACKS_ID]
     for candidate in candidates:
         try:
-            entries = []
-            for element in iter_elements(head, candidate["content_start"], candidate["content_end"]):
-                if element["id"] == TRACK_ENTRY_ID:
-                    entries.append(parse_track_entry(head, element["content_start"], element["content_end"]))
+            entries = _parse_tracks_entries(head, candidate)
             if entries:
                 return candidate, entries
         except Exception:
             continue
 
     raise MatroskaStructureError("Elemento Tracks não encontrado no cabeçalho do arquivo.")
+
+
+def discover_tracks(
+    url: str,
+    total_size: int,
+    segment_data_start: int,
+    head: bytes,
+    timeout: int = 60,
+    verbose: bool = False,
+    max_tracks_bytes: int = MAX_TRACKS_BYTES,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Procura Tracks no cabeçalho inicial (1 MiB) e, se não couber ali, segue o SeekHead por Range."""
+    try:
+        return find_tracks(head)
+    except MatroskaStructureError:
+        pass
+
+    _, seeks = discover_seekhead(head)
+    if TRACKS_ID not in seeks:
+        raise MatroskaStructureError("Elemento Tracks não encontrado no cabeçalho do arquivo.")
+
+    _, segment = find_segment(head)
+    segment_end = total_size if segment["unknown_size"] else segment_data_start + segment["size"]
+    if segment_end > total_size:
+        raise MatroskaStructureError("Segment ultrapassa o arquivo.")
+
+    pos = segment_data_start + seeks[TRACKS_ID]
+    if not segment_data_start <= pos < segment_end:
+        raise MatroskaStructureError("Posição de Tracks fora do Segment.")
+
+    hdr_end = min(pos + 16, segment_end)
+    hdr_raw = head[pos:hdr_end] if hdr_end <= len(head) else read_range(url, pos, hdr_end - 1, timeout=timeout, verbose=verbose)
+    header = read_element_header(hdr_raw, 0)
+    size = header["header_size"] + header["size"]
+    if header["id"] != TRACKS_ID or header["unknown_size"] or size > max_tracks_bytes or pos + size > segment_end:
+        raise MatroskaStructureError("Elemento Tracks inválido ou excede o limite na posição do SeekHead.")
+
+    data = head[pos:pos + size] if pos + size <= len(head) else read_range(
+        url, pos, pos + size - 1, timeout=timeout, verbose=verbose
+    )
+    elem = read_element(data, 0)
+    entries = _parse_tracks_entries(data, elem)
+    if not entries:
+        raise MatroskaStructureError("Elemento Tracks sem faixas na posição do SeekHead.")
+    return elem, entries
 
 
 def discover_cues(
