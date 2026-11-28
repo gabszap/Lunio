@@ -817,6 +817,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           bufferedRanges={bufferedRanges}
           isInspecting={isInspecting}
           parsedMetadata={parsedMetadata}
+          videoInfo={videoInfo}
           liveResolution={liveResolution}
           qualities={videoQualities}
           autoQuality={autoQuality}

@@ -66,6 +66,59 @@ export function parseVideoLine(line: string): VideoInfo | null {
   };
 }
 
+/** Extrai a disposição de canais de uma linha `Stream #0:N: Audio: …` do FFmpeg (ex.: "5.1", "2.0", "1.0"). */
+export function parseAudioChannels(line: string): string {
+  const afterAudio = line.split(/Audio:\s*/i)[1] || '';
+  const layout = afterAudio.match(/,\s*(7\.1|6\.1|5\.1|5\.0|4\.0|3\.1|3\.0|2\.1|2\.0)(?:\([^)]*\))?(?:,|\s|$)/i);
+  if (layout) return layout[1];
+  if (/,\s*stereo(?:\([^)]*\))?(?:,|\s|$)/i.test(afterAudio)) return '2.0';
+  if (/,\s*mono(?:\([^)]*\))?(?:,|\s|$)/i.test(afterAudio)) return '1.0';
+  if (/,\s*quad(?:\([^)]*\))?(?:,|\s|$)/i.test(afterAudio)) return '4.0';
+  const count = afterAudio.match(/,\s*(\d+)\s+channels?(?:,|\s|$)/i);
+  if (count) {
+    const n = Number(count[1]);
+    if (n === 1) return '1.0';
+    if (n === 2) return '2.0';
+    if (n === 6) return '5.1';
+    if (n === 8) return '7.1';
+    if (n > 0) return `${n}ch`;
+  }
+  return '';
+}
+
+/**
+ * Limpa um título bruto de faixa (MKV) removendo redundâncias óbvias de idioma/tipo para usar como detalhe
+ * complementar no seletor (ex.: "English (Honorifics)" -> "Honorifics", "English" -> "").
+ */
+function extractTrackDetail(rawTitle: string, baseName: string): string {
+  const raw = rawTitle.trim();
+  if (!raw) return '';
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+
+  const genericTokens = new Set([
+    ...norm(baseName).split(' '),
+    'eng', 'english', 'ingles', 'us', 'uk',
+    'por', 'portuguese', 'portugues', 'pt', 'br', 'brazil', 'brazilian', 'brasil', 'portugal',
+    'jpn', 'japanese', 'japones', 'ja',
+    'spa', 'spanish', 'espanhol', 'es', 'latino', 'castellano',
+    'fre', 'fra', 'french', 'frances', 'ger', 'deu', 'german', 'alemao', 'ita', 'italian', 'italiano',
+    'rus', 'russian', 'russo', 'chi', 'chinese', 'chines', 'kor', 'korean', 'coreano',
+    'full', 'complete', 'completo', 'dialogue', 'subtitles', 'subtitle', 'subs', 'sub',
+    'forced', 'sdh', 'cc', 'audio', 'track', 'default', 'nf',
+    'stereo', 'mono', '2', '0', '5', '1', '7', 'aac', 'ac3', 'eac3', 'dd', 'ddp', 'dts', 'flac', 'opus',
+  ]);
+
+  const rawWords = norm(raw).split(' ').filter(Boolean);
+  if (rawWords.length === 0 || rawWords.every((w) => genericTokens.has(w))) return '';
+  return raw;
+}
+
 /** Interpreta a saída de `ffmpeg -i` (stderr): faixas de áudio/legenda/anexos, capítulos, duração e título. */
 export function parseTracks(stderr: string, targetUrl: string, streamUrl: string): TracksResult {
   const audios: any[] = [];
@@ -118,8 +171,10 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
         index,
         type,
         codec,
+        channels: type === 'audio' ? parseAudioChannels(line) : '',
         language: lang,
         title: '',
+        rawTitle: '',
         filename: '',
         mimetype: '',
         isForced,
@@ -214,8 +269,26 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
   }
 
   audios.forEach((a) => {
-    a.title = formatAudioTitle(a);
+    a.rawTitle = (a.title || '').trim();
+    const base = formatAudioTitle(a);
+    const detail = extractTrackDetail(a.rawTitle, base);
+    a.title = detail ? `${base} · ${detail}` : base;
   });
+
+  // Se ainda restarem faixas de áudio com o mesmo título, desambigua mantendo a ordem original
+  const audioGroups = new Map<string, any[]>();
+  for (const a of audios) {
+    const list = audioGroups.get(a.title) || [];
+    list.push(a);
+    audioGroups.set(a.title, list);
+  }
+  for (const list of audioGroups.values()) {
+    if (list.length <= 1) continue;
+    list.forEach((a, idx) => {
+      const hint = a.rawTitle && !a.title.includes(a.rawTitle) ? a.rawTitle : `#${idx + 1}`;
+      a.title = `${a.title} (${hint})`;
+    });
+  }
 
   // Português do Brasil x de Portugal: o arquivo marca as duas como "por" (ex.: Netflix usa só o título,
   // "NF_Portuguese(Brazil)" e "NF_Portuguese"). A que diz Brasil/Portugal explicitamente manda; a sem marca
@@ -371,8 +444,48 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
       tag = ' [Completo]';
     }
 
+    s.rawTitle = rawTitle;
+    s._baseName = baseName;
+    s._flag = flag;
+    s._tag = tag;
     s.title = `${flag}${baseName}${tag}`;
   });
+
+  // Desambigua legendas que ficaram com o mesmo título (ex.: vários fãs-subs em inglês no mesmo MKV)
+  const subGroups = new Map<string, any[]>();
+  for (const s of subtitles) {
+    const list = subGroups.get(s.title) || [];
+    list.push(s);
+    subGroups.set(s.title, list);
+  }
+  for (const list of subGroups.values()) {
+    if (list.length <= 1) continue;
+    // Primeiro tenta diferenciar pelo título original gravado no MKV
+    for (const s of list) {
+      const detail = s.rawTitle ? (extractTrackDetail(s.rawTitle, s._baseName) || s.rawTitle) : '';
+      if (detail) {
+        s.title = `${s._flag}${s._baseName} · ${detail}${s._tag}`;
+      }
+    }
+    // Se ainda restarem nomes idênticos dentro do grupo, numera apenas os empatados
+    const tied = new Map<string, any[]>();
+    for (const s of list) {
+      const group = tied.get(s.title) || [];
+      group.push(s);
+      tied.set(s.title, group);
+    }
+    for (const group of tied.values()) {
+      if (group.length <= 1) continue;
+      group.forEach((s, idx) => {
+        s.title = `${s.title} #${idx + 1}`;
+      });
+    }
+  }
+  for (const s of subtitles) {
+    delete s._baseName;
+    delete s._flag;
+    delete s._tag;
+  }
 
   // Parsing inteligente do título do arquivo / torrent via @viren070/parse-torrent-title
   const fallbackFilename = extractFilenameFromUrl(targetUrl);

@@ -211,6 +211,7 @@ export async function resolveMediaRef(
     label: a.title,
     language: a.language,
     codec: a.codec,
+    channels: a.channels || undefined,
     isDefault: a.isDefault,
   }));
 

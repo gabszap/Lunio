@@ -763,4 +763,7 @@ export const EN: Record<string, string> = {
   "Crie a primeira sala pública e convide a galera para assistir junto.": "Create the first public room and invite friends to watch together.",
   "Nenhuma sala encontrada": "No rooms found",
   "Tente ajustar a busca ou os filtros selecionados.": "Try adjusting your search or selected filters.",
+  "Padrão": "Default",
+  "Ocultar participantes": "Hide participants",
+  "Mostrar participantes ({n})": "Show participants ({n})",
 };

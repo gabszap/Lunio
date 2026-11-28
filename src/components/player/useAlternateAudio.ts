@@ -37,6 +37,8 @@ export function useAlternateAudio(args: {
   const hlsDisabledRef = useRef(false);
   /** Posição a aplicar quando o novo stream estiver pronto (troca de áudio sem perder o ponto). */
   const pendingSeekRef = useRef<number | null>(null);
+  /** Codec do vídeo lido pelo FFmpeg (ex.: "h264", "hevc", "av1"): evita tentar HLS quando já sabemos que não é H.264. */
+  const videoCodecRef = useRef<string | null>(null);
   const audioRequestRef = useRef(0);
 
   const [detectedAudioTracks, setDetectedAudioTracks] = useState<AudioTrackOption[]>(initialAudioTracks);
@@ -48,6 +50,7 @@ export function useAlternateAudio(args: {
     hlsModeRef.current = false;
     hlsDisabledRef.current = false;
     pendingSeekRef.current = null;
+    videoCodecRef.current = null;
   }, [source.src]);
 
   // Stream URL gerenciada com suporte a streaming contínuo HTTP Range 206
@@ -171,7 +174,11 @@ export function useAlternateAudio(args: {
     };
 
     const audioIndex = Number(trackIdx);
-    if (hlsDisabledRef.current || !Number.isInteger(audioIndex)) {
+    const knownVideoCodec = videoCodecRef.current;
+    if (hlsDisabledRef.current || !Number.isInteger(audioIndex) || (knownVideoCodec && knownVideoCodec !== 'h264')) {
+      if (knownVideoCodec && knownVideoCodec !== 'h264' && !hlsDisabledRef.current) {
+        logger.info(`[Áudio] Vídeo em ${knownVideoCodec.toUpperCase()}; usando remux direto (HLS só suporta H.264)`);
+      }
       useRemux(curTime);
       return;
     }
@@ -230,6 +237,7 @@ export function useAlternateAudio(args: {
     handleAudioTrackChange,
     hlsModeRef,
     pendingSeekRef,
+    videoCodecRef,
     fallbackToRemux,
   };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseTracks, parseVideoLine, videoLineForLog } from '../media/tracks';
+import { parseAudioChannels, parseTracks, parseVideoLine, videoLineForLog } from '../media/tracks';
 
 describe('parseVideoLine: lê o vídeo da saída do FFmpeg', () => {
   it('HEVC 10 bits com perfil', () => {
@@ -76,5 +76,50 @@ describe('videoLineForLog: a linha do vídeo para o journal', () => {
     expect(line).toContain('[url]');
     expect(line.length).toBeLessThanOrEqual(300);
     expect(videoLineForLog('Stream #0:0: Audio: mp3, 44100 Hz')).toBeNull();
+  });
+});
+
+describe('parseAudioChannels e detalhes de áudio/legenda em parseTracks', () => {
+  it('extrai layout de canais da linha do FFmpeg', () => {
+    expect(parseAudioChannels('Stream #0:1(eng): Audio: eac3, 48000 Hz, stereo, fltp, 256 kb/s')).toBe('2.0');
+    expect(parseAudioChannels('Stream #0:1(eng): Audio: ac3, 48000 Hz, 5.1(side), fltp, 640 kb/s')).toBe('5.1');
+    expect(parseAudioChannels('Stream #0:1(jpn): Audio: truehd, 48000 Hz, 7.1, s32')).toBe('7.1');
+    expect(parseAudioChannels('Stream #0:1(jpn): Audio: aac, 48000 Hz, mono, fltp')).toBe('1.0');
+    expect(parseAudioChannels('Stream #0:1(jpn): Audio: flac, 48000 Hz, 6 channels, s16')).toBe('5.1');
+  });
+
+  it('desambigua múltiplas legendas do mesmo idioma preservando o título original e numerando só empates', () => {
+    const out = [
+      "Input #0, matroska,webm, from 'ep1.mkv':",
+      '  Stream #0:0: Video: hevc (Main), yuv420p, 1920x1080',
+      '  Stream #0:1(eng): Audio: eac3, 48000 Hz, stereo, fltp (default)',
+      '    Metadata:',
+      '      title           : English Dub',
+      '  Stream #0:2(jpn): Audio: eac3, 48000 Hz, 5.1(side), fltp',
+      '    Metadata:',
+      '      title           : Japanese',
+      '  Stream #0:3(eng): Subtitle: ass (default)',
+      '    Metadata:',
+      '      title           : Some-Stuffs [Honorifics]',
+      '  Stream #0:4(eng): Subtitle: ass',
+      '    Metadata:',
+      '      title           : Localized',
+      '  Stream #0:5(eng): Subtitle: ass',
+      '  Stream #0:6(eng): Subtitle: ass',
+      '  Stream #0:7(eng): Subtitle: ass (forced)',
+    ].join('\n');
+
+    const res = parseTracks(out, 'https://exemplo.test/ep1.mkv', 'https://exemplo.test/ep1.mkv');
+    expect(res.audios.map((a) => ({ title: a.title, channels: a.channels, isDefault: a.isDefault }))).toEqual([
+      { title: '🇺🇸 Inglês · English Dub', channels: '2.0', isDefault: true },
+      { title: '🇯🇵 Japonês', channels: '5.1', isDefault: false },
+    ]);
+    expect(res.subtitles.map((s) => s.title)).toEqual([
+      '🇺🇸 Inglês · Some-Stuffs [Honorifics] [Completo]',
+      '🇺🇸 Inglês · Localized [Completo]',
+      '🇺🇸 Inglês [Completo] #1',
+      '🇺🇸 Inglês [Completo] #2',
+      '🇺🇸 Inglês [Forced]',
+    ]);
   });
 });

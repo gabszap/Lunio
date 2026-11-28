@@ -15,7 +15,8 @@ import {
   ListVideo,
   RefreshCw,
 } from 'lucide-react';
-import { Chapter, SubtitleTrack, AudioTrackOption, CatalogSeriesContext } from '../types/media';
+import { Chapter, SubtitleTrack, AudioTrackOption, CatalogSeriesContext, VideoInfo } from '../types/media';
+import { normalizeAudioCodec } from '../lib/audioSupport';
 import type { CatalogEpisode } from '../lib/catalog';
 import type { StreamOption } from '../lib/streams';
 import { formatTime } from '../lib/chapters';
@@ -51,6 +52,8 @@ interface PlayerControlsProps {
   bufferedRanges?: { start: number; end: number }[];
   isInspecting?: boolean;
   parsedMetadata?: any;
+  /** Vídeo principal lido pelo FFmpeg (codec, perfil, 10 bits, resolução). */
+  videoInfo?: VideoInfo | null;
   /** Resolução detectada ao vivo (ex.: YouTube playbackQuality ou videoHeight real). */
   liveResolution?: string | null;
   qualities?: VideoQualityOption[];
@@ -174,22 +177,50 @@ function getSubtitleTag(track: SubtitleTrack): string {
   return iso ? `${iso} · ${codec}` : codec;
 }
 
+const AUDIO_CODEC_BADGE: Record<string, string> = {
+  aac: 'AAC',
+  ac3: 'DD',
+  eac3: 'DD+',
+  dts: 'DTS',
+  dca: 'DTS',
+  truehd: 'TrueHD',
+  mlp: 'MLP',
+  ac4: 'AC-4',
+  flac: 'FLAC',
+  opus: 'Opus',
+  vorbis: 'Vorbis',
+  mp3: 'MP3',
+  alac: 'ALAC',
+};
+
 function getAudioTag(trk: AudioTrackOption): string {
   const iso = getIsoLanguageCode(trk.language, trk.label);
-  const raw = (trk.codec || 'aac').toLowerCase();
-  const codec = raw.includes('aac')
-    ? 'aac'
-    : raw.includes('ac3') || raw.includes('eac3')
-    ? 'ac3'
-    : raw.includes('dts')
-    ? 'dts'
-    : raw.includes('flac')
-    ? 'flac'
-    : raw.includes('opus')
-    ? 'opus'
-    : raw.split(' ')[0] || 'aac';
+  const norm = normalizeAudioCodec(trk.codec);
+  const codec = norm ? AUDIO_CODEC_BADGE[norm] || norm.toUpperCase() : '';
+  return [iso, codec, trk.channels].filter(Boolean).join(' · ');
+}
 
-  return iso ? `${iso} · ${codec}` : codec;
+const VIDEO_CODEC_BADGE: Record<string, string> = {
+  h264: 'H.264',
+  hevc: 'HEVC',
+  av1: 'AV1',
+  vp9: 'VP9',
+  vp8: 'VP8',
+  mpeg4: 'MPEG-4',
+  mpeg2video: 'MPEG-2',
+  vc1: 'VC-1',
+};
+
+function formatVideoCodecBadge(videoInfo?: VideoInfo | null, parsedMetadata?: any): string | null {
+  if (videoInfo?.codec) {
+    const base = VIDEO_CODEC_BADGE[videoInfo.codec.toLowerCase()] || videoInfo.codec.toUpperCase();
+    const tenBit = /(10|12)(le|be)?$/.test(videoInfo.pixFmt || '') || /10/.test(videoInfo.profile || '');
+    return tenBit ? `${base} 10-bit` : base;
+  }
+  if (parsedMetadata?.codec) {
+    return String(parsedMetadata.codec).toUpperCase().replace('X265', 'HEVC').replace('X264', 'H.264');
+  }
+  return null;
 }
 
 /** Buffer contíguo à frente do playhead (nunca soma pedaços futuros desconectados). */
@@ -218,6 +249,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   bufferedRanges,
   isInspecting,
   parsedMetadata,
+  videoInfo,
   liveResolution,
   qualities,
   autoQuality,
@@ -309,7 +341,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
 
   const episodeTitle = parsedMetadata?.episodeTitle ? String(parsedMetadata.episodeTitle) : '';
   const hasChapters = chapters.length > 0;
-  const codecBadge = parsedMetadata?.codec ? String(parsedMetadata.codec).toUpperCase().replace('X265', 'HEVC').replace('X264', 'H.264') : null;
+  const codecBadge = formatVideoCodecBadge(videoInfo, parsedMetadata);
+  const defaultAudioId = audioTracks.find((a) => a.isDefault)?.id ?? audioTracks[0]?.id;
 
   return (
     <div id="player-ui-overlay" className="absolute inset-0 flex flex-col justify-between pointer-events-none">
@@ -659,6 +692,13 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                           }}
                           label={trk.label}
                           hint={getAudioTag(trk)}
+                          trailing={
+                            trk.id === defaultAudioId ? (
+                              <span className="px-1.5 py-0.5 rounded bg-white/8 text-[10.5px] font-medium text-lu-muted">
+                                {t('Padrão')}
+                              </span>
+                            ) : undefined
+                          }
                         />
                       ))}
                     </div>

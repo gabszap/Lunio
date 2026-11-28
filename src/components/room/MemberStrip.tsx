@@ -1,5 +1,5 @@
 import React from 'react';
-import { Crown } from 'lucide-react';
+import { ChevronDown, ChevronUp, Crown } from 'lucide-react';
 import type { RoomMember, RoomState } from '../../types/sync';
 import { t } from '../../lib/i18n';
 import { Dot, cx } from '../ui';
@@ -10,27 +10,70 @@ interface MemberStripProps {
   currentUserId: string;
   roomState: RoomState | null;
   onSelectMember?: (memberId: string) => void;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
 /**
  * Faixa horizontal compacta de participantes exibida logo abaixo da área de vídeo 16:9
- * quando há vídeo ou transmissão de tela ativa.
+ * quando há vídeo ou transmissão de tela ativa. Pode ser recolhida no hover para dar foco ao vídeo.
  */
 export const MemberStrip: React.FC<MemberStripProps> = ({
   members,
   currentUserId,
   roomState,
   onSelectMember,
+  collapsed = false,
+  onToggleCollapse,
 }) => {
   const ordered = sortRoomMembers(members, currentUserId);
   if (ordered.length === 0) return null;
 
+  if (collapsed && onToggleCollapse) {
+    return (
+      <div className="relative group/restore flex-none h-3 -my-1 flex items-center justify-center z-20">
+        <span
+          aria-hidden="true"
+          className="w-10 h-1 rounded-full bg-white/15 transition-opacity duration-150 group-hover/restore:opacity-0"
+        />
+        <button
+          id="btn-toggle-member-strip"
+          type="button"
+          onClick={onToggleCollapse}
+          aria-expanded={false}
+          aria-controls="room-member-strip"
+          aria-label={t('Mostrar participantes ({n})', { n: ordered.length })}
+          className="absolute left-1/2 -translate-x-1/2 inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-lu-elevated/95 border border-lu-border-strong text-[11px] font-medium text-lu-muted hover:text-lu-text shadow-md opacity-0 group-hover/restore:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 whitespace-nowrap"
+        >
+          <ChevronUp size={13} aria-hidden="true" />
+          <span>{t('Mostrar participantes ({n})', { n: ordered.length })}</span>
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <div
-      id="room-member-strip"
-      aria-label={t('Participantes')}
-      className="flex-none h-[96px] flex items-stretch gap-2.5 overflow-x-auto no-scrollbar py-0.5"
-    >
+    <div className="relative group/strip flex-none">
+      {onToggleCollapse && (
+        <button
+          id="btn-toggle-member-strip"
+          type="button"
+          onClick={onToggleCollapse}
+          aria-expanded={true}
+          aria-controls="room-member-strip"
+          aria-label={t('Ocultar participantes')}
+          title={t('Ocultar participantes')}
+          className="absolute -top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-lu-elevated/95 border border-lu-border-strong text-[11px] font-medium text-lu-muted hover:text-lu-text shadow-md opacity-0 group-hover/strip:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 whitespace-nowrap"
+        >
+          <ChevronDown size={13} aria-hidden="true" />
+          <span>{t('Ocultar participantes')}</span>
+        </button>
+      )}
+      <div
+        id="room-member-strip"
+        aria-label={t('Participantes')}
+        className="h-[96px] flex items-stretch gap-2.5 overflow-x-auto no-scrollbar py-0.5"
+      >
       {ordered.map((member) => {
         const syncMeta = memberSyncMeta(member, roomState);
         return (
@@ -78,6 +121,7 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
           </button>
         );
       })}
+      </div>
     </div>
   );
 };

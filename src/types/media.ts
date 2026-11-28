@@ -70,6 +70,7 @@ export interface AudioTrackRef {
   label: string;
   language?: string;
   codec?: string;
+  channels?: string;
   isDefault?: boolean;
 }
 
@@ -161,6 +162,7 @@ export type AudioTrackOption = {
   label: string;
   language?: string;
   codec?: string;
+  channels?: string;
   isDefault?: boolean;
 };
 

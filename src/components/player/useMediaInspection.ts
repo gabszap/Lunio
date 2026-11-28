@@ -149,6 +149,7 @@ export function useMediaInspection(args: {
           sessionManager.createSession(resolvedMedia, 0);
 
           setVideoInfo(resolvedMedia.video ?? null);
+          audio.videoCodecRef.current = resolvedMedia.video?.codec ?? null;
 
           if (resolvedMedia.title) {
             setMediaTitle(resolvedMedia.title);
@@ -169,6 +170,7 @@ export function useMediaInspection(args: {
             label: a.label,
             language: a.language,
             codec: a.codec,
+            channels: a.channels,
             isDefault: a.isDefault,
           }));
 
