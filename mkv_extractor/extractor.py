@@ -27,10 +27,10 @@ from .matroska import (
     ATTACHMENTS_ID,
     discover_cues,
     discover_seekhead,
+    discover_tracks,
     fetch_and_parse_blocks,
     fetch_cluster_headers,
     find_segment,
-    find_tracks,
     get_timecode_scale,
     get_track_cues,
     parse_attachments,
@@ -372,7 +372,7 @@ def extract_remote_subtitle(
 
     segment_data_start, _ = find_segment(head)
     scale = get_timecode_scale(head)
-    _, tracks = find_tracks(head)
+    _, tracks = discover_tracks(final_url, total_size, segment_data_start, head, timeout=timeout, verbose=verbose)
     statistics = read_statistics(final_url, total_size, segment_data_start, head, timeout=timeout)
 
     # 2. Localização e análise de Cues (feita apenas 1 vez por mídia)
@@ -525,7 +525,7 @@ def extract_video_keyframes(url: str, timeout: int = 60, verbose: bool = False, 
 
     segment_data_start, _ = find_segment(head)
     scale = get_timecode_scale(head)
-    _, tracks = find_tracks(head)
+    _, tracks = discover_tracks(final_url, total_size, segment_data_start, head, timeout=timeout, verbose=verbose)
 
     video = next((t for t in tracks if t.get("track_type") == 1), None)
     if video is None:
