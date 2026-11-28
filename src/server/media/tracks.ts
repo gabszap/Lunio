@@ -12,6 +12,10 @@ export interface VideoInfo {
   pixFmt: string;
   width: number;
   height: number;
+  /** Quadros por segundo (ex.: 23.98, 24, 60), quando informado pelo FFmpeg. */
+  fps?: number;
+  /** Bitrate da faixa de vídeo em kbps (da linha ou da tag BPS do MKV). */
+  bitrateKbps?: number;
 }
 
 export interface TracksResult {
@@ -19,6 +23,8 @@ export interface TracksResult {
   title: string;
   rawTitle: string;
   duration: number;
+  /** Bitrate total do arquivo em kbps (da linha Duration do FFmpeg). */
+  bitrateKbps?: number;
   parsedTorrent: any;
   audios: any[];
   subtitles: any[];
@@ -45,25 +51,39 @@ export function videoLineForLog(stderr: string): string | null {
   return null;
 }
 
+/** Extrai bitrate em kbps de uma linha `Stream #0:N: ... 640 kb/s` do FFmpeg. */
+export function parseStreamBitrateKbps(line: string): number | undefined {
+  const m = line.match(/,\s*(\d+(?:\.\d+)?)\s*kb\/s\b/i);
+  if (!m) return undefined;
+  const kbps = Math.round(Number(m[1]));
+  return Number.isFinite(kbps) && kbps > 0 ? kbps : undefined;
+}
+
 /** `Stream #0:0: Video: hevc (Main 10), yuv420p10le(tv, progressive), 3840x2160 [SAR 1:1 DAR 16:9], 24 fps…` */
 export function parseVideoLine(line: string): VideoInfo | null {
   const m = line.match(/Video:\s*([A-Za-z0-9_]+)((?:\s*\([^)]*\))*)/);
   if (!m) return null;
   const size = line.match(/,\s*(\d{2,5})x(\d{2,5})\b/);
   const pix = line.match(/,\s*((?:yuvj?|gbrap?|gray|nv|p0|rgb|bgr|argb|bgra|pal)[a-z0-9]*)/i);
+  const fpsMatch = line.match(/,\s*(\d+(?:\.\d+)?)\s*fps\b/i);
+  const fps = fpsMatch ? Number(fpsMatch[1]) : undefined;
+  const bitrateKbps = parseStreamBitrateKbps(line);
   // Os parênteses depois do codec misturam decodificador ("libdav1d"), etiqueta do contêiner ("avc1 / 0x31637661") e
   // perfil ("Main 10"): só o perfil interessa
   const profile =
     [...(m[2] || '').matchAll(/\(([^)]*)\)/g)]
       .map((g) => g[1].trim())
       .find((p) => p && !/0x[0-9a-f]+/i.test(p) && !/^(lib|native|h264_|hevc_)/i.test(p)) || '';
-  return {
+  const info: VideoInfo = {
     codec: m[1].toLowerCase(),
     profile,
     pixFmt: pix ? pix[1].toLowerCase() : '',
     width: size ? Number(size[1]) : 0,
     height: size ? Number(size[2]) : 0,
   };
+  if (fps && Number.isFinite(fps) && fps > 0) info.fps = fps;
+  if (bitrateKbps) info.bitrateKbps = bitrateKbps;
+  return info;
 }
 
 /** Extrai a disposição de canais de uma linha `Stream #0:N: Audio: …` do FFmpeg (ex.: "5.1", "2.0", "1.0"). */
@@ -162,8 +182,12 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
       const type = streamMatch[3].toLowerCase();
       const codec = streamMatch[4].trim();
       const lineLower = line.toLowerCase();
+      let isMainVideo = false;
       // Primeiro vídeo de verdade (capa de álbum/anexo "attached pic" não conta)
-      if (type === 'video' && !video && !lineLower.includes('attached pic')) video = parseVideoLine(line);
+      if (type === 'video' && !video && !lineLower.includes('attached pic')) {
+        video = parseVideoLine(line);
+        isMainVideo = Boolean(video);
+      }
       const isForced = lineLower.includes('forced');
       const isDefault = lineLower.includes('default');
 
@@ -172,6 +196,8 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
         type,
         codec,
         channels: type === 'audio' ? parseAudioChannels(line) : '',
+        bitrateKbps: type === 'audio' ? parseStreamBitrateKbps(line) : undefined,
+        isMainVideo,
         language: lang,
         title: '',
         rawTitle: '',
@@ -201,6 +227,20 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
     const mimetypeMatch = line.match(/^mimetype\s*:\s*(.+)$/i);
     if (mimetypeMatch && currentStream) {
       currentStream.mimetype = mimetypeMatch[1].trim();
+      continue;
+    }
+
+    // Tag BPS do MKV (ex.: "BPS : 640000" ou "BPS-eng : 640000") dá o bitrate exato de áudio e vídeo
+    const bpsMatch = line.match(/^BPS(?:-[^\s:]+)?\s*:\s*(\d+)$/i);
+    if (bpsMatch && currentStream) {
+      const kbps = Math.round(Number(bpsMatch[1]) / 1000);
+      if (Number.isFinite(kbps) && kbps > 0) {
+        if (currentStream.type === 'audio' && !currentStream.bitrateKbps) {
+          currentStream.bitrateKbps = kbps;
+        } else if (currentStream.isMainVideo && video && !video.bitrateKbps) {
+          video.bitrateKbps = kbps;
+        }
+      }
       continue;
     }
 
@@ -516,7 +556,7 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
     }
   }
 
-  // Parse da Duração Total da Mídia: Duration: 00:23:45.67, start: ...
+  // Parse da Duração Total e bitrate geral: Duration: 00:23:45.67, start: ..., bitrate: 6500 kb/s
   let mediaDuration = 0;
   const durationMatch = stderr.match(/Duration:\s*(\d+):(\d+):([\d.]+)/i);
   if (durationMatch) {
@@ -525,6 +565,12 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
     const s = parseFloat(durationMatch[3]);
     mediaDuration = h * 3600 + m * 60 + s;
   }
+  const overallBitrateMatch = stderr.match(/Duration:[^\n]*bitrate:\s*(\d+(?:\.\d+)?)\s*kb\/s/i);
+  const overallBitrateKbps = overallBitrateMatch ? Math.round(Number(overallBitrateMatch[1])) : undefined;
+
+  for (const a of audios) delete a.isMainVideo;
+  for (const s of subtitles) delete s.isMainVideo;
+  for (const f of fonts) delete f.isMainVideo;
 
   const result = {
     container: /Input #0, (.+?), from/.exec(stderr)?.[1],
@@ -532,6 +578,7 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
     rawTitle: rawFileTitle,
     parsedTorrent,
     duration: mediaDuration,
+    ...(overallBitrateKbps && overallBitrateKbps > 0 ? { bitrateKbps: overallBitrateKbps } : {}),
     audios,
     subtitles,
     chapters,

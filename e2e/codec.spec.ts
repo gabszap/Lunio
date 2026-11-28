@@ -83,15 +83,25 @@ test('áudio principal em Dolby Digital (AC-3) aciona conversão automática via
       expect(hlsRequests).toHaveLength(0);
     }
 
-    // Topo exibe o codec real (H.264), seletor de áudio exibe DD + canais + Padrão e a barra de membros recolhe/expande
+    // Topo exibe o codec real (H.264), seletor de áudio exibe DD + canais + bitrate + Padrão e a barra de membros recolhe/expande
     await expect(page.locator('#player-ui-overlay')).toContainText('H.264');
     await page.locator('#btn-audio-tracks-toggle').click();
     const audioMenu = page.locator('#audio-tracks-popover-menu');
     await expect(audioMenu).toBeVisible();
     await expect(audioMenu).toContainText('DD');
     await expect(audioMenu).toContainText('1.0');
+    await expect(audioMenu).toContainText('192 kbps');
     await expect(audioMenu).toContainText('Padrão');
     await page.keyboard.press('Escape');
+
+    // Tecla I abre e fecha o painel de estatísticas do vídeo (estilo mpv)
+    await page.keyboard.press('i');
+    const statsOverlay = page.locator('#video-stats-overlay');
+    await expect(statsOverlay).toBeVisible();
+    await expect(statsOverlay).toContainText('H.264');
+    await expect(statsOverlay).toContainText('320×180');
+    await page.keyboard.press('i');
+    await expect(statsOverlay).toHaveCount(0);
 
     await expect(page.locator('#room-member-strip')).toBeVisible();
     await page.locator('#btn-toggle-member-strip').click({ force: true });

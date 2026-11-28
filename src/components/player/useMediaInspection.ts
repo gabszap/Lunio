@@ -36,10 +36,11 @@ export function useMediaInspection(args: {
   setParsedMetadata: Dispatch<SetStateAction<any>>;
   setDuration: Dispatch<SetStateAction<number>>;
   setVideoInfo: Dispatch<SetStateAction<VideoInfo | null>>;
+  setMediaMeta?: Dispatch<SetStateAction<{ container?: string; bitrateKbps?: number } | null>>;
 }) {
   const {
     source, hasSource, title, autoPlay, initialChapters, initialSubtitles, initialAudioTracks, audio, subs,
-    currentChapterRef, pendingPlayRef, totalDurationRef, setPlaybackError, setResumePrompt, setMediaTitle, setParsedMetadata, setDuration, setVideoInfo,
+    currentChapterRef, pendingPlayRef, totalDurationRef, setPlaybackError, setResumePrompt, setMediaTitle, setParsedMetadata, setDuration, setVideoInfo, setMediaMeta,
   } = args;
   const { setResolvedStreamUrl, setDetectedAudioTracks, setActiveAudioTrack } = audio;
   const { setDetectedSubtitles, resetSubtitleState, applyResolvedSubtitles, applyLocalSubtitles } = subs;
@@ -56,6 +57,7 @@ export function useMediaInspection(args: {
     let isCancelled = false;
     setPlaybackError(null);
     setVideoInfo(null);
+    setMediaMeta?.(null);
     resetSubtitleState();
     currentChapterRef.current = null;
     pendingPlayRef.current = false;
@@ -149,6 +151,10 @@ export function useMediaInspection(args: {
           sessionManager.createSession(resolvedMedia, 0);
 
           setVideoInfo(resolvedMedia.video ?? null);
+          setMediaMeta?.({
+            container: resolvedMedia.container,
+            bitrateKbps: resolvedMedia.bitrateKbps,
+          });
           audio.videoCodecRef.current = resolvedMedia.video?.codec ?? null;
 
           if (resolvedMedia.title) {
@@ -171,6 +177,7 @@ export function useMediaInspection(args: {
             language: a.language,
             codec: a.codec,
             channels: a.channels,
+            bitrateKbps: a.bitrateKbps,
             isDefault: a.isDefault,
           }));
 

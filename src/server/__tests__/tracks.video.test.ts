@@ -9,6 +9,7 @@ describe('parseVideoLine: lê o vídeo da saída do FFmpeg', () => {
       pixFmt: 'yuv420p10le',
       width: 3840,
       height: 2160,
+      fps: 24,
     });
   });
 
@@ -121,5 +122,25 @@ describe('parseAudioChannels e detalhes de áudio/legenda em parseTracks', () =>
       '🇺🇸 Inglês [Completo] #2',
       '🇺🇸 Inglês [Forced]',
     ]);
+  });
+
+  it('extrai bitrates de vídeo, áudio (linha e tag BPS) e bitrate geral do arquivo', () => {
+    const out = [
+      "Input #0, matroska,webm, from 'ep1.mkv':",
+      '  Duration: 00:23:44.10, start: 0.000000, bitrate: 4820 kb/s',
+      '  Stream #0:0: Video: hevc (Main 10), yuv420p10le(tv), 1920x1080, 23.98 fps (default)',
+      '    Metadata:',
+      '      BPS-eng         : 3900000',
+      '  Stream #0:1(eng): Audio: eac3, 48000 Hz, 5.1(side), fltp, 640 kb/s (default)',
+      '  Stream #0:2(jpn): Audio: dts (DTS-HD MA), 48000 Hz, 5.1(side), s24',
+      '    Metadata:',
+      '      BPS             : 1536000',
+    ].join('\n');
+
+    const res = parseTracks(out, 'https://exemplo.test/ep1.mkv', 'https://exemplo.test/ep1.mkv');
+    expect(res.bitrateKbps).toBe(4820);
+    expect(res.video).toMatchObject({ codec: 'hevc', fps: 23.98, bitrateKbps: 3900 });
+    expect(res.audios[0].bitrateKbps).toBe(640);
+    expect(res.audios[1].bitrateKbps).toBe(1536);
   });
 });

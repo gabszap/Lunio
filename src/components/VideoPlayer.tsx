@@ -56,6 +56,7 @@ import { useRoomSync } from './player/useRoomSync';
 import { useSubtitles } from './player/useSubtitles';
 import { ScreenStage } from './player/ScreenShare';
 import { useScreenShare } from './player/ScreenShareContext';
+import { VideoStatsOverlay } from './player/VideoStatsOverlay';
 
 export type { AspectMode } from './player/usePlayerPrefs';
 
@@ -215,6 +216,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   // Leitura das faixas ao mudar a fonte
   const [videoInfo, setVideoInfo] = useState<VideoInfo | null>(null);
+  const [mediaMeta, setMediaMeta] = useState<{ container?: string; bitrateKbps?: number } | null>(null);
+  const [showStats, setShowStats] = useState<boolean>(false);
   const { detectedChapters, isInspecting } = useMediaInspection({
     source,
     hasSource,
@@ -234,6 +237,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setParsedMetadata,
     setDuration,
     setVideoInfo,
+    setMediaMeta,
   });
   const codecNotice = useVideoCodecNotice({ playerRef, videoInfo, resolvedStreamUrl });
 
@@ -402,6 +406,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     handleToggleWatchParty,
     handleSubtitleDelayChange: prefs.handleSubtitleDelayChange,
     handleAudioDelayChange: prefs.handleAudioDelayChange,
+    onToggleStats: () => setShowStats((v) => !v),
   });
 
   const playerEvents = usePlayerEventHandlers({
@@ -873,9 +878,29 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           hasNext={queueSize > 0}
           viewerBehindSec={viewerBehindSec}
           onResync={isViewer ? handleViewerResync : undefined}
+          showStats={showStats}
+          onToggleStats={() => setShowStats((v) => !v)}
           onMenuOpenChange={handleMenuOpenChange}
         />
       </div>
+
+      <VideoStatsOverlay
+        open={showStats}
+        onClose={() => setShowStats(false)}
+        playerRef={playerRef}
+        videoInfo={videoInfo}
+        mediaMeta={mediaMeta}
+        activeAudioTrack={activeAudioTrack}
+        activeSubtitle={activeSubtitle}
+        resolvedStreamUrl={resolvedStreamUrl}
+        isRemuxStream={audio.isRemuxStream}
+        isYouTube={isYouTubeSource}
+        currentTime={currentTime}
+        duration={duration}
+        buffered={buffered}
+        bufferedRanges={bufferedRanges}
+        playbackRate={playbackRate}
+      />
 
       {/* Com os controles escondidos, sobra só uma linha fina de progresso (Player · Inativo) */}
       {!showControls && (

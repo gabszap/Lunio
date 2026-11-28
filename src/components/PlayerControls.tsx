@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Chapter, SubtitleTrack, AudioTrackOption, CatalogSeriesContext, VideoInfo } from '../types/media';
 import { normalizeAudioCodec } from '../lib/audioSupport';
+import { formatBitrate } from './player/VideoStatsOverlay';
 import type { CatalogEpisode } from '../lib/catalog';
 import type { StreamOption } from '../lib/streams';
 import { formatTime } from '../lib/chapters';
@@ -114,6 +115,8 @@ interface PlayerControlsProps {
   /** Diferença (s) do espectador para o Host (positivo = atrasado); clicando no selo sincroniza na hora. */
   viewerBehindSec?: number;
   onResync?: () => void;
+  showStats?: boolean;
+  onToggleStats?: () => void;
   /** Avisado quando algum menu abre/fecha, para o player não esconder os controles com menu aberto. */
   onMenuOpenChange?: (open: boolean) => void;
 }
@@ -173,6 +176,11 @@ function getIsoLanguageCode(lang?: string, title?: string): string {
 
 function getSubtitleTag(track: SubtitleTrack): string {
   const iso = getIsoLanguageCode(track.language, track.label);
+  if (track.unsupported) {
+    const raw = (track.codec || '').toLowerCase();
+    const kind = raw.includes('pgs') ? 'PGS' : raw.includes('dvd') || raw.includes('vob') ? 'VobSub' : t('imagem');
+    return [iso, kind, t('sem suporte')].filter(Boolean).join(' · ');
+  }
   const codec = (track.type || 'ass').toLowerCase();
   return iso ? `${iso} · ${codec}` : codec;
 }
@@ -197,7 +205,7 @@ function getAudioTag(trk: AudioTrackOption): string {
   const iso = getIsoLanguageCode(trk.language, trk.label);
   const norm = normalizeAudioCodec(trk.codec);
   const codec = norm ? AUDIO_CODEC_BADGE[norm] || norm.toUpperCase() : '';
-  return [iso, codec, trk.channels].filter(Boolean).join(' · ');
+  return [iso, codec, trk.channels, formatBitrate(trk.bitrateKbps)].filter(Boolean).join(' · ');
 }
 
 const VIDEO_CODEC_BADGE: Record<string, string> = {
@@ -304,6 +312,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   hasNext = false,
   viewerBehindSec = 0,
   onResync,
+  showStats = false,
+  onToggleStats,
   onMenuOpenChange,
 }) => {
   const [openMenu, setOpenMenuState] = useState<MenuId>(null);
@@ -735,6 +745,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
               audioDelay={audioDelay}
               onAudioDelayChange={onAudioDelayChange}
               canChangeRate={!isViewer}
+              showStats={showStats}
+              onToggleStats={onToggleStats}
               open={openMenu === 'settings'}
               onOpenChange={(o) => setOpenMenu(o ? 'settings' : null)}
             />

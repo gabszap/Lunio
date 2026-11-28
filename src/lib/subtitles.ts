@@ -218,21 +218,24 @@ export class SubtitleResolver {
         return media.subtitleTracks.map((st) => {
           const lang = (st.language || 'und').toLowerCase();
           const codec = (st.codec || '').toLowerCase();
-          const format: SubtitleFormat =
-            st.format ||
-            (codec.includes('ass') || codec.includes('ssa')
-              ? 'ass'
-              : codec.includes('subrip') || codec.includes('srt')
-              ? 'srt'
-              : codec.includes('vtt')
-              ? 'vtt'
-              : 'ass');
+          const isBitmap = st.format === 'unknown' || /pgs|pgssub|dvd_sub|dvb_sub|xsub|dvdsub|vobsub|bitmap/i.test(codec);
+          const format: SubtitleFormat = isBitmap
+            ? 'unknown'
+            : st.format ||
+              (codec.includes('ass') || codec.includes('ssa')
+                ? 'ass'
+                : codec.includes('subrip') || codec.includes('srt')
+                ? 'srt'
+                : codec.includes('vtt')
+                ? 'vtt'
+                : 'ass');
 
           return {
             id: `embedded_${media.mediaFingerprint || media.mediaUrl}_${st.index}`,
             language: lang,
-            format: 'ass' as const,
+            format: isBitmap ? ('unknown' as const) : ('ass' as const),
             sourceFormat: format,
+            codec: st.codec,
             source: 'embedded',
             // fingerprint estável: token novo do TorBox não invalida o cache de legendas
             url: `/api/subtitle?url=${encodeURIComponent(media.mediaUrl)}&track=${st.index}${
@@ -242,7 +245,13 @@ export class SubtitleResolver {
             confidence: 0,
             forced: !!st.isForced,
             title: st.label || t('Legenda #{index}', { index: st.index }),
-            availability: 'known',
+            availability: isBitmap ? ('failed' as const) : ('known' as const),
+            ...(isBitmap
+              ? {
+                  errorCode: 'BITMAP_NOT_SUPPORTED',
+                  errorMessage: t('Formato de legenda baseado em imagem (PGS/VobSub) não é suportado pelo renderizador.'),
+                }
+              : {}),
           };
         });
       },
@@ -427,6 +436,11 @@ export class SubtitleResolver {
         score += 60;
       }
 
+      // 6. Legendas bitmap (PGS/VobSub) sempre ficam abaixo de qualquer legenda de texto renderizável
+      if (cand.errorCode === 'BITMAP_NOT_SUPPORTED' || cand.sourceFormat === 'unknown') {
+        score -= 2000;
+      }
+
       // Normaliza para nível de confiança 0 a 100
       cand.confidence = Math.max(0, Math.min(100, Math.round(score / 15)));
       return { candidate: cand, score };
@@ -540,6 +554,8 @@ export class SubtitleResolver {
       label: cand.title,
       language: cand.language,
       type: cand.format === 'ass' || cand.format === 'ssa' ? 'ass' : 'vtt',
+      codec: cand.codec,
+      unsupported: cand.errorCode === 'BITMAP_NOT_SUPPORTED' || cand.sourceFormat === 'unknown',
       isForced: cand.forced,
       content: cand.content,
       candidate: cand,

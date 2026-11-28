@@ -169,7 +169,7 @@ export function useSubtitles(args: {
               selectedSubtitle: { ...prev.selectedSubtitle, ready: false, failed: true },
             }));
             const isRequired = readinessRef.current.selectedSubtitle.required;
-            if (isRequired) {
+            if (isRequired || err.code === 'BITMAP_NOT_SUPPORTED') {
               let friendlyMessage = err.message || t('Falha ao renderizar a faixa de legenda.');
               if (err.code === 'BITMAP_NOT_SUPPORTED') {
                 friendlyMessage = t('Formato de legenda baseado em imagem (PGS/VobSub) não é suportado pelo renderizador.');
