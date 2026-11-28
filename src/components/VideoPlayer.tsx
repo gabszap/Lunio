@@ -26,6 +26,7 @@ import { logger } from '../lib/logger';
 import { t } from '../lib/i18n';
 import { formatTime } from '../lib/chapters';
 import { syncManager } from '../lib/sync';
+import { subtitleManager } from '../lib/subtitles';
 import {
   BufferingOverlay,
   ReconnectingBanner,
@@ -313,6 +314,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     audioOffsetRef,
     totalDurationRef,
     isExplicitSeekingRef,
+    pendingSeekRef: audio.pendingSeekRef,
     lastKnownTimeRef,
     wasPlayingBeforeSeekRef,
     handleSeekRef,
@@ -703,6 +705,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             setPlaybackError(null);
             isSwitchingAudioRef.current = false;
             audioOffsetRef.current = 0;
+            subtitleManager.setTimeOffset(0);
             audio.hlsModeRef.current = false;
             audio.pendingSeekRef.current = null;
             const ytId = getYouTubeId(source.src);

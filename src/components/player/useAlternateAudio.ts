@@ -211,7 +211,7 @@ export function useAlternateAudio(args: {
 
   /** Erro do HLS no meio da reprodução: desliga o HLS para este vídeo e continua pelo remux, do ponto atual. */
   const fallbackToRemux = () => {
-    const at = lastKnownTimeRef.current;
+    const at = pendingSeekRef.current ?? lastKnownTimeRef.current;
     hlsModeRef.current = false;
     hlsDisabledRef.current = true;
     pendingSeekRef.current = null;

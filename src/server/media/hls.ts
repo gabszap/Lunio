@@ -69,6 +69,8 @@ onCacheUnitRemoved((removed) => {
   medias.deleteWhere((_id, m) => path.resolve(m.dir) === path.resolve(removed));
 });
 export const hlsStats = { batchesStarted: 0 };
+/** Serializa `startHls` por mídia para entradas simultâneas na sala não rodarem `readKeyframes` em paralelo nem sobrescreverem `medias`. */
+const startLocks = new Map<string, Promise<HlsMedia>>();
 /** Serializa `ensureCovered` por (mídia, áudio) para pedidos simultâneos não iniciarem lotes duplicados durante o await do resolver. */
 const ensureLocks = new Map<string, Promise<void>>();
 
@@ -123,27 +125,43 @@ export async function startHls(params: { url: string; audio: number; fingerprint
   const id = mediaId(fingerprint && fingerprint.length > 3 ? fingerprint : url);
   let media = medias.get(id);
   if (!media) {
-    const dir = path.join(HLS_CACHE_DIR, id);
-    fs.mkdirSync(dir, { recursive: true });
-    const planFile = path.join(dir, 'plan.json');
-    let plan: HlsPlan | null = null;
-    try {
-      plan = JSON.parse(fs.readFileSync(planFile, 'utf-8')) as HlsPlan;
-    } catch {
-      // primeira vez para esta mídia
+    let pending = startLocks.get(id);
+    if (!pending) {
+      pending = (async () => {
+        const existing = medias.get(id);
+        if (existing) return existing;
+        const dir = path.join(HLS_CACHE_DIR, id);
+        fs.mkdirSync(dir, { recursive: true });
+        const planFile = path.join(dir, 'plan.json');
+        let plan: HlsPlan | null = null;
+        try {
+          plan = JSON.parse(fs.readFileSync(planFile, 'utf-8')) as HlsPlan;
+        } catch {
+          // primeira vez para esta mídia
+        }
+        if (!plan || Math.abs(plan.duration - tracks.duration) > 1) {
+          const { keyframes, videoCodec } = await readKeyframes(finalUrl);
+          if (!/V_MPEG4\/ISO\/AVC/i.test(videoCodec)) throw new HlsError('unsupported_codec', 501, 'Só vídeo H.264 usa HLS.');
+          plan = buildPlan(keyframes, tracks.duration);
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(planFile, JSON.stringify(plan));
+        }
+        const already = medias.get(id);
+        if (already) return already;
+        const created: HlsMedia = { id, sourceUrl: url, sourceUrls: new Set([url]), dir, plan, batches: new Map() };
+        medias.set(id, created);
+        return created;
+      })();
+      startLocks.set(id, pending);
+      const cleanup = () => {
+        if (startLocks.get(id) === pending) startLocks.delete(id);
+      };
+      pending.then(cleanup, cleanup);
     }
-    if (!plan || Math.abs(plan.duration - tracks.duration) > 1) {
-      const { keyframes, videoCodec } = await readKeyframes(finalUrl);
-      if (!/V_MPEG4\/ISO\/AVC/i.test(videoCodec)) throw new HlsError('unsupported_codec', 501, 'Só vídeo H.264 usa HLS.');
-      plan = buildPlan(keyframes, tracks.duration);
-      fs.writeFileSync(planFile, JSON.stringify(plan));
-    }
-    media = { id, sourceUrl: url, sourceUrls: new Set([url]), dir, plan, batches: new Map() };
-    medias.set(id, media);
-  } else {
-    media.sourceUrl = url;
-    media.sourceUrls.add(url);
+    media = await pending;
   }
+  media.sourceUrl = url;
+  media.sourceUrls.add(url);
   fs.mkdirSync(audioDir(media, audio), { recursive: true });
   touchCacheFile(media.dir);
   return { id, playlist: `/api/hls/${id}/${audio}/index.m3u8` };
@@ -427,5 +445,7 @@ export function releaseHlsForUrl(sourceUrl: string): number {
 export function resetHlsForTests() {
   for (const m of medias.values()) for (const list of m.batches.values()) for (const b of list) if (b.proc) killTree(b.proc);
   medias.clear();
+  startLocks.clear();
+  ensureLocks.clear();
   hlsStats.batchesStarted = 0;
 }

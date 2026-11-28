@@ -169,8 +169,9 @@ describe('parseAudioChannels e detalhes de áudio/legenda em parseTracks', () =>
       '🇯🇵 Japonês #1',
       '🇯🇵 Japonês #2',
     ]);
-    // Metadados do stream Data não vazam para a faixa de áudio imediatamente anterior
+    // Metadados do stream Data não vazam para a faixa de áudio anterior nem para o título global do vídeo
     expect(res.audios[3].rawTitle).toBe('');
     expect(res.audios[3].bitrateKbps).toBeUndefined();
+    expect(res.rawTitle).toBe('ep2.mkv');
   });
 });

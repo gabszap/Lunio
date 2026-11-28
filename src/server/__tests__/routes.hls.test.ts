@@ -254,4 +254,31 @@ describe.skipIf(!ready)('HLS compartilhado (áudio alternativo)', () => {
     await new Promise((r) => setTimeout(r, 700));
     expect(fs.existsSync(mediaDir)).toBe(false);
   });
+
+  it('startHls simultâneo para o mesmo fingerprint deduplica sem sobrescrever medias nem derrubar segmento com 404', async () => {
+    const sharedFp = `t-hls-race-${Date.now()}`;
+    const urlA = `${fixture.base}/hls.mkv?client=a`;
+    const urlB = `${fixture.base}/hls.mkv?client=b`;
+    const baseTracks = tracksCache.get(mediaUrl)!;
+    tracksCache.set(urlA, { ...baseTracks });
+    tracksCache.set(urlB, { ...baseTracks });
+
+    const [resA, resB] = await Promise.all([
+      post({ url: urlA, audio: 2, fingerprint: sharedFp }),
+      post({ url: urlB, audio: 2, fingerprint: sharedFp }),
+    ]);
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+    const infoA = await json(resA);
+    const infoB = await json(resB);
+    expect(infoA.id).toBe(infoB.id);
+
+    const seg = await fetch(`${api.base}/api/hls/${infoA.id}/2/0.ts`, h());
+    expect(seg.status).toBe(200);
+    expect((await seg.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+
+    // Ambas as URLs ficaram registradas: fechar A enquanto B segue ativa não remove o cache
+    expect(hls.releaseUnusedHls({ url: urlA }, [{ url: urlB }])).toBe(0);
+    expect(hls.releaseUnusedHls({ url: urlB }, [])).toBe(1);
+  });
 });

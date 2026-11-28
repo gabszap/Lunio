@@ -153,12 +153,14 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
 
   let currentStream: any = null;
   let currentChapter: any = null;
+  let inContainerMetadata = true;
   let mediaTitle = '';
 
   for (const line of streamLines) {
     // Parse de Capítulos: Chapter #0:1: start 706.000000, end 802.000000
     const chapterMatch = line.match(/^Chapter #0:(\d+): start ([\d.]+), end ([\d.]+)/i);
     if (chapterMatch) {
+      inContainerMetadata = false;
       currentStream = null;
       const cIndex = parseInt(chapterMatch[1], 10);
       const cStart = parseFloat(chapterMatch[2]);
@@ -176,6 +178,7 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
     // Parse de Streams (suporta Audio, Subtitle, Video e Attachment para fontes embutidas)
     const streamMatch = line.match(/^Stream #0:(\d+)(?:\[[^\]]+\])?(?:\(([^)]+)\))?(?:\[[^\]]+\])?:\s*(Audio|Subtitle|Video|Attachment):\s*([^,\n\r]+)/i);
     if (streamMatch) {
+      inContainerMetadata = false;
       currentChapter = null;
       const index = parseInt(streamMatch[1], 10);
       const lang = (streamMatch[2] || 'und').toLowerCase();
@@ -219,6 +222,7 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
 
     // Outros tipos de stream (ex.: Data/tmcd): zera o stream atual para não vazar título/BPS na faixa anterior
     if (/^Stream #0:\d+/i.test(line)) {
+      inContainerMetadata = false;
       currentChapter = null;
       currentStream = null;
       continue;
@@ -255,7 +259,7 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
     const metaTitleMatch = line.match(/^(?:title|name|chapter_name)\s*:\s*(.+)$/i);
     if (metaTitleMatch) {
       const parsedTitle = metaTitleMatch[1].trim();
-      if (!currentChapter && !currentStream && !mediaTitle) {
+      if (inContainerMetadata && !currentChapter && !currentStream && !mediaTitle) {
         mediaTitle = parsedTitle;
         continue;
       }

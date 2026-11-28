@@ -31,17 +31,16 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
 
   if (collapsed && onToggleCollapse) {
     return (
-      <div className="relative group/restore flex-none h-3 -my-1 flex items-center justify-center z-20">
+      <div className="relative group/restore flex-none h-3 -my-1 [@media(hover:none)]:h-7 [@media(hover:none)]:my-0 flex items-center justify-center z-20">
         <span
           aria-hidden="true"
-          className="w-10 h-1 rounded-full bg-white/15 transition-opacity duration-150 group-hover/restore:opacity-0"
+          className="w-10 h-1 rounded-full bg-white/15 transition-opacity duration-150 group-hover/restore:opacity-0 [@media(hover:none)]:hidden"
         />
         <button
           id="btn-toggle-member-strip"
           type="button"
           onClick={onToggleCollapse}
           aria-expanded={false}
-          aria-controls="room-member-strip"
           aria-label={t('Mostrar participantes ({n})', { n: ordered.length })}
           className="absolute left-1/2 -translate-x-1/2 inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-lu-elevated/95 border border-lu-border-strong text-[11px] font-medium text-lu-muted hover:text-lu-text shadow-md opacity-0 [@media(hover:none)]:opacity-100 group-hover/restore:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 whitespace-nowrap"
         >
