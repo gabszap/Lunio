@@ -5,6 +5,7 @@ import { episodeTag, seasonOrder, useWatchedEpisodes } from '../lib/catalog';
 import type { CatalogSeriesContext } from '../types/media';
 import { loadAddons, type VideoAddon } from '../lib/addons';
 import type { StreamOption, StreamTarget } from '../lib/streams';
+import { playabilityLabel, playabilityReasonText } from '../lib/streamPlayability';
 import { useStreams } from './catalog/useStreams';
 import { Badge, IconButton, Spinner, cx, useDismiss } from './ui';
 import { t } from '../lib/i18n';
@@ -196,8 +197,8 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                     )}
                   </span>
                   <Badge className={cx('flex-none text-[11px] px-2 py-0.5', BADGE_TONE[option.level])}>
-                    <span>
-                      {option.level === 'ok' ? t('Toca') : option.level === 'maybe' ? t('Pode falhar') : t('Não toca')}
+                    <span title={option.reasons.map(playabilityReasonText).join('\n') || undefined}>
+                      {playabilityLabel(option.level, option.reasons)}
                     </span>
                   </Badge>
                 </button>

@@ -1,6 +1,7 @@
 import type { VideoInfo } from '../types/media';
 import type { StreamCodecs } from './streamInfo';
 import { checkVideoSupport, type VideoSupportEnv } from './videoSupport';
+import { t } from './i18n';
 
 /**
  * Três níveis, porque o nome do addon só dá pistas: `no` é certeza de que o Lunio não consegue tocar; `maybe` é
@@ -71,4 +72,42 @@ export function classifyStream(
   if (audio.length > 0 && !audio.some(playable)) reasons.push('audio');
 
   return { level: reasons.length ? 'maybe' : 'ok', reasons };
+}
+
+/** Selo curto e descritivo do card de stream dizendo o que pode falhar (vídeo, áudio ou ambos). */
+export function playabilityLabel(level: Playability, reasons: PlayabilityReason[] = []): string {
+  if (level === 'ok') return t('Compatível');
+  if (level === 'no') return t('Incompatível');
+  const hasVideo = reasons.some((r) => r === 'hevc' || r === 'av1' || r === 'dolby_vision');
+  const hasAudio = reasons.includes('audio');
+  if (hasVideo && hasAudio) return t('Vídeo e áudio');
+  if (hasVideo) {
+    if (reasons.includes('dolby_vision') && !reasons.includes('hevc') && !reasons.includes('av1')) {
+      return 'Dolby Vision';
+    }
+    return t('Vídeo pode falhar');
+  }
+  if (hasAudio) return t('Converte áudio');
+  if (reasons.includes('unknown')) return t('Formato desconhecido');
+  return t('Vídeo pode falhar');
+}
+
+/** Explicação detalhada exibida no tooltip do selo de compatibilidade. */
+export function playabilityReasonText(r: PlayabilityReason): string {
+  switch (r) {
+    case 'not_web_ready':
+      return t('O addon avisa que não é para navegador');
+    case 'proxy_headers':
+      return t('Exige cabeçalhos que o navegador não envia');
+    case 'hevc':
+      return t('Vídeo HEVC que este navegador não decodifica');
+    case 'av1':
+      return t('Vídeo AV1 que este navegador não decodifica');
+    case 'dolby_vision':
+      return t('Dolby Vision pode ficar sem cor');
+    case 'audio':
+      return t('Áudio incompatível com o navegador (convertido para AAC no servidor)');
+    default:
+      return t('Formato não identificado');
+  }
 }

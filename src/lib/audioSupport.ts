@@ -89,7 +89,9 @@ export function normalizeAudioCodec(raw: string | undefined | null): string {
 export function audioCodecLabel(raw: string | undefined | null): string {
   const codec = normalizeAudioCodec(raw);
   if (!codec) return '';
-  return LABELS[codec] || codec.toUpperCase();
+  if (LABELS[codec]) return LABELS[codec];
+  if (codec.startsWith('pcm_')) return 'PCM';
+  return codec.toUpperCase();
 }
 
 /** O navegador decodifica o áudio desta faixa? */

@@ -204,7 +204,7 @@ const AUDIO_CODEC_BADGE: Record<string, string> = {
 function getAudioTag(trk: AudioTrackOption): string {
   const iso = getIsoLanguageCode(trk.language, trk.label);
   const norm = normalizeAudioCodec(trk.codec);
-  const codec = norm ? AUDIO_CODEC_BADGE[norm] || norm.toUpperCase() : '';
+  const codec = norm ? (AUDIO_CODEC_BADGE[norm] || (norm.startsWith('pcm_') ? 'PCM' : norm.toUpperCase())) : '';
   return [iso, codec, trk.channels, formatBitrate(trk.bitrateKbps)].filter(Boolean).join(' · ');
 }
 
@@ -689,7 +689,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                     title={t('Faixas de áudio')}
                     meta={`${audioTracks.length} ${audioTracks.length === 1 ? t('faixa') : t('faixas')}`}
                     onClose={closeMenu}
-                    className="right-0 w-[320px]"
+                    className="right-0 w-[380px]"
                   >
                     <div role="radiogroup" aria-label={t('Faixa de áudio')} className="flex flex-col gap-0.5 pb-1">
                       {audioTracks.map((trk) => (

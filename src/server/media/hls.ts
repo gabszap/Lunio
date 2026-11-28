@@ -67,6 +67,8 @@ onCacheUnitRemoved((removed) => {
   medias.deleteWhere((_id, m) => path.resolve(m.dir) === path.resolve(removed));
 });
 export const hlsStats = { batchesStarted: 0 };
+/** Serializa `ensureCovered` por (mídia, áudio) para pedidos simultâneos não iniciarem lotes duplicados durante o await do resolver. */
+const ensureLocks = new Map<string, Promise<void>>();
 
 const mediaId = (key: string) => crypto.createHash('sha1').update(key).digest('hex').slice(0, 16);
 const audioDir = (m: HlsMedia, audio: number) => path.join(m.dir, `a${audio}`);
@@ -284,19 +286,34 @@ async function startBatch(media: HlsMedia, audio: number, start: number): Promis
   return batch;
 }
 
-/** Garante que o segmento `index` exista ou esteja sendo produzido. */
+/** Garante que o segmento `index` exista ou esteja sendo produzido (serializado por mídia/áudio). */
 async function ensureCovered(media: HlsMedia, audio: number, index: number) {
-  if (fs.existsSync(finalFile(media, audio, index))) return;
-  const live = liveBatches(media, audio);
-  const covering = live.find((b) => index >= b.start && index < b.end && index - b.frontier <= MAX_WAIT_AHEAD && index >= b.frontier - 1);
-  if (covering) return;
-  // Dois lotes por faixa: o mais antigo cede lugar (o ponto de reprodução mudou)
-  if (live.length >= MAX_BATCHES_PER_STREAM) {
-    const oldest = live[0];
-    oldest.killed = true;
-    if (oldest.proc) killTree(oldest.proc);
+  const key = `${media.id}:${audio}`;
+  const prev = ensureLocks.get(key) || Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const tail = prev.then(() => gate);
+  ensureLocks.set(key, tail);
+  await prev;
+  try {
+    if (fs.existsSync(finalFile(media, audio, index))) return;
+    const live = liveBatches(media, audio);
+    const covering = live.find((b) => index >= b.start && index < b.end && index - b.frontier <= MAX_WAIT_AHEAD && index >= b.frontier - 1);
+    if (covering) return;
+    // Dois lotes por faixa: o mais antigo cede lugar (o ponto de reprodução mudou)
+    if (live.length >= MAX_BATCHES_PER_STREAM) {
+      const oldest = live[0];
+      oldest.killed = true;
+      oldest.alive = false;
+      if (oldest.proc) killTree(oldest.proc);
+    }
+    await startBatch(media, audio, index);
+  } finally {
+    release();
+    if (ensureLocks.get(key) === tail) ensureLocks.delete(key);
   }
-  await startBatch(media, audio, index);
 }
 
 /** Caminho do segmento pronto (espera ele sair do FFmpeg se for preciso). */
@@ -315,7 +332,7 @@ export async function getSegmentFile(id: string, audio: number, index: number): 
     if (ahead < n && !fs.existsSync(finalFile(media, audio, ahead))) {
       const live = liveBatches(media, audio);
       if (live.length < MAX_BATCHES_PER_STREAM && !live.some((b) => ahead >= b.start && ahead < b.end)) {
-        void startBatch(media, audio, ahead).catch(() => {});
+        void ensureCovered(media, audio, ahead).catch(() => {});
       }
     }
     const deadline = Date.now() + SEGMENT_WAIT_MS;

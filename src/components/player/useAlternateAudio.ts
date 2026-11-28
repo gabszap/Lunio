@@ -136,8 +136,8 @@ export function useAlternateAudio(args: {
 
     // Se o usuário selecionou a faixa de áudio padrão e o navegador decodifica esse codec, volta para streaming nativo Range 206
     if (isDefaultTrack && !needsConversion) {
-      if (hlsModeRef.current) {
-        // veio do HLS: o novo stream começa do zero, então reaplica o ponto atual quando ficar pronto
+      if (hlsModeRef.current || isSwitchingAudioRef.current) {
+        // Veio do HLS ou do remux fMP4: o stream nativo abre do zero, então reaplica o ponto atual quando ficar pronto
         hlsModeRef.current = false;
         pendingSeekRef.current = lastKnownTimeRef.current || curTime;
       }
@@ -146,9 +146,6 @@ export function useAlternateAudio(args: {
       subtitleManager.setTimeOffset(0);
       const proxyUrl = `/api/proxy?url=${encodeURIComponent(source.src)}#.mp4`;
       setResolvedStreamUrl(proxyUrl);
-      if (videoEl) {
-        videoEl.currentTime = curTime;
-      }
       logger.info(`[Áudio] De volta à faixa original: ${track.label}`);
       return;
     }

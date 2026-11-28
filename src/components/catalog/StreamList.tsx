@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { VideoAddon } from '../../lib/addons';
 import type { StreamOption, StreamTarget } from '../../lib/streams';
-import type { Playability, PlayabilityReason } from '../../lib/streamPlayability';
+import { playabilityLabel, playabilityReasonText, type Playability } from '../../lib/streamPlayability';
 import { Badge, Spinner, TextButton, cx } from '../ui';
 import { t } from '../../lib/i18n';
 import { targetKeyOf, useStreams } from './useStreams';
@@ -12,29 +12,6 @@ interface StreamListProps {
   target: StreamTarget | null;
   onPlay: (s: StreamOption) => void;
   onOpenAddons: () => void;
-}
-
-function levelLabel(level: Playability): string {
-  return level === 'ok' ? t('Toca') : level === 'maybe' ? t('Pode falhar') : t('Não toca');
-}
-
-function reasonText(r: PlayabilityReason): string {
-  switch (r) {
-    case 'not_web_ready':
-      return t('O addon avisa que não é para navegador');
-    case 'proxy_headers':
-      return t('Exige cabeçalhos que o navegador não envia');
-    case 'hevc':
-      return t('Vídeo HEVC que este navegador não decodifica');
-    case 'av1':
-      return t('Vídeo AV1 que este navegador não decodifica');
-    case 'dolby_vision':
-      return t('Dolby Vision pode ficar sem cor');
-    case 'audio':
-      return t('Áudio que este navegador não decodifica');
-    default:
-      return t('Formato não identificado');
-  }
 }
 
 const BADGE_TONE: Record<Playability, string> = {
@@ -61,7 +38,7 @@ const StreamRow: React.FC<{ option: StreamOption; onPlay: (s: StreamOption) => v
         {option.description && <span className="text-[12px] leading-relaxed text-lu-muted whitespace-pre-line break-words">{option.description}</span>}
       </span>
       <Badge className={cx('flex-none', BADGE_TONE[option.level])}>
-        <span title={option.reasons.map(reasonText).join('\n') || undefined}>{levelLabel(option.level)}</span>
+        <span title={option.reasons.map(playabilityReasonText).join('\n') || undefined}>{playabilityLabel(option.level, option.reasons)}</span>
       </Badge>
     </button>
   </li>
