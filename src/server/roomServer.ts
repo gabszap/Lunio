@@ -9,7 +9,6 @@ import { isOriginAllowed } from './cors';
 import { checkRate, clientIp } from './limits';
 import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, playlistUrlKey } from '../types/sync';
 import { warmUpMedia } from './media/resolver';
-import { releaseUnusedHls, type HlsMediaRef } from './media/hls';
 import { pruneRoomUploads, uploadIdFromUrl } from './media/uploads';
 import { uploadIndex } from './media/uploadIndex';
 import { roomStore, type PersistedRoom, type RoomStore } from './roomStore';
@@ -127,6 +126,17 @@ interface RoomInternal {
   };
   /** Itens que o Host acabou de tirar da fila para tocar: o `media:set` que vem logo depois ainda chega com o id deles. */
   takenLinks: Array<LinkEntry & { at: number }>;
+}
+
+export interface RoomMediaRef {
+  url?: string;
+  fingerprint?: string;
+}
+
+const mediaReleaseListeners = new Set<(candidate: RoomMediaRef, activeMedias: RoomMediaRef[]) => void>();
+/** Registra quem precisa reagir quando uma mídia sai de uma sala (ex.: o HLS libera cache e lotes). */
+export function onRoomMediaReleased(listener: (candidate: RoomMediaRef, activeMedias: RoomMediaRef[]) => void) {
+  mediaReleaseListeners.add(listener);
 }
 
 /** O servidor dá `<id>_tab####` à segunda aba aberta pela mesma pessoa; o ban vale para o ID de verdade (todas as abas). */
@@ -1106,7 +1116,7 @@ export class RoomManager {
     this.persistTimers.delete(roomId);
     this.lastPersisted.delete(roomId);
     const closedAt = Date.now();
-    const closedMedia: HlsMediaRef | undefined = room.media
+    const closedMedia: RoomMediaRef | undefined = room.media
       ? { url: room.media.url, fingerprint: room.media.fingerprint }
       : undefined;
     this.rooms.delete(roomId);
@@ -1117,16 +1127,23 @@ export class RoomManager {
     console.log(`[WatchParty] 🧹 Sala vazia "${roomId}" encerrada após ${EMPTY_ROOM_TTL_MS / 1000}s sem ninguém.`);
   }
 
-  /** Libera cache e lotes HLS em andamento de uma mídia quando nenhuma sala aberta continua tocando ela (por URL ou fingerprint). */
-  private releaseUnusedMediaHls(media: HlsMediaRef | undefined) {
+  /** Notifica ouvintes (ex.: HLS compartilhado) quando uma mídia sai de uma sala, enviando as mídias ainda ativas. */
+  private releaseUnusedMediaHls(media: RoomMediaRef | undefined) {
     if (!media?.url && !media?.fingerprint) return;
-    const activeMedias: HlsMediaRef[] = [];
+    if (mediaReleaseListeners.size === 0) return;
+    const activeMedias: RoomMediaRef[] = [];
     for (const active of this.rooms.values()) {
       if (active.media) {
         activeMedias.push({ url: active.media.url, fingerprint: active.media.fingerprint });
       }
     }
-    releaseUnusedHls(media, activeMedias);
+    for (const listener of mediaReleaseListeners) {
+      try {
+        listener(media, activeMedias);
+      } catch {
+        // um ouvinte com defeito não impede o fechamento ou troca de mídia da sala
+      }
+    }
   }
 
   /** O Host antigo não voltou dentro da janela: o primeiro conectado assume (a regra de quando o Host sai). */
@@ -1712,7 +1729,7 @@ export class RoomManager {
           mediaUrl = known.url;
           ownerId = known.ownerId;
         }
-        const previousMedia: HlsMediaRef | undefined = currentRoom.media
+        const previousMedia: RoomMediaRef | undefined = currentRoom.media
           ? { url: currentRoom.media.url, fingerprint: currentRoom.media.fingerprint }
           : undefined;
         const newGeneration = (currentRoom.media?.generation || 0) + 1;

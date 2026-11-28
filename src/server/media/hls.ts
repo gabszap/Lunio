@@ -5,6 +5,7 @@ import { BoundedCache } from '../cache';
 import { onCacheUnitRemoved, touchCacheFile } from '../cleanup';
 import { config } from '../config';
 import { spawnLimited } from '../limits';
+import { onRoomMediaReleased } from '../roomServer';
 import { ffmpegBin, getTools, killTree } from '../tools';
 import { FFMPEG_NET_ONLY } from './ffmpeg';
 import { HLS_CACHE_DIR } from './paths';
@@ -67,6 +68,10 @@ const medias = new BoundedCache<HlsMedia>(100, 2 * 3600 * 1000);
 // A limpeza do disco apagou a pasta da mídia: esquece o plano em memória também
 onCacheUnitRemoved((removed) => {
   medias.deleteWhere((_id, m) => path.resolve(m.dir) === path.resolve(removed));
+});
+// Quando uma sala fecha ou troca de vídeo, libera o HLS se nenhuma sala ativa continuar usando essa mídia
+onRoomMediaReleased((candidate, activeMedias) => {
+  releaseUnusedHls(candidate, activeMedias);
 });
 export const hlsStats = { batchesStarted: 0 };
 /** Serializa `startHls` por mídia para entradas simultâneas na sala não rodarem `readKeyframes` em paralelo nem sobrescreverem `medias`. */
