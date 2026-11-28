@@ -54,3 +54,35 @@ test('H.264 comum não gera aviso', async ({ browser }) => {
   await expect(page.locator('#video-codec-notice')).toHaveCount(0);
   await context.close();
 });
+
+test('áudio principal em Dolby Digital (AC-3) aciona conversão automática via HLS sem precisar trocar de faixa', async ({ browser }) => {
+  const { context, page } = await newUser(browser);
+  try {
+    test.skip(!(await fixtureExists(page, 'audio-ac3.mkv')), 'o FFmpeg local não gerou audio-ac3.mkv');
+    const ac3Native = await canDecode(page, 'audio/mp4; codecs="ac-3"');
+
+    const hlsRequests: string[] = [];
+    page.on('request', (req) => {
+      if (req.url().includes('/api/hls/')) hlsRequests.push(req.url());
+    });
+
+    await createRoom(page, 'Ana', `${BASE}/audio-ac3.mkv`);
+
+    if (!ac3Native) {
+      // Sem suporte nativo a AC-3: aciona HLS compartilhado automaticamente (vídeo copiado + áudio AAC)
+      await expect.poll(() => hlsRequests.some((u) => u.includes('/api/hls/start')), { timeout: 20_000 }).toBe(true);
+      await expect.poll(() => hlsRequests.some((u) => /\.ts(\?|$)/.test(u)), { timeout: 25_000 }).toBe(true);
+      await expect.poll(async () => page.evaluate(() => document.querySelector('video')?.readyState ?? 0), { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+
+      // Reproduz com o áudio convertido e não exibe aviso de codec de vídeo incompatível
+      await page.evaluate(() => document.querySelector('video')?.play());
+      await expect.poll(async () => page.evaluate(() => document.querySelector('video')?.currentTime ?? 0), { timeout: 15_000 }).toBeGreaterThan(0.5);
+      await expect(page.locator('#video-codec-notice')).toHaveCount(0);
+    } else {
+      await expect.poll(async () => page.evaluate(() => document.querySelector('video')?.readyState ?? 0), { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+      expect(hlsRequests).toHaveLength(0);
+    }
+  } finally {
+    await context.close();
+  }
+});

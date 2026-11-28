@@ -1,7 +1,8 @@
-import { useRef, useState, useMemo, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, useMemo, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react';
 import type { MediaPlayerInstance } from '@vidstack/react';
 import type { AudioTrackOption, MediaSource } from '../../types/media';
 import { useAccessReady, withAccess } from '../../lib/access';
+import { checkAudioSupport } from '../../lib/audioSupport';
 import { formatTime } from '../../lib/chapters';
 import { logger } from '../../lib/logger';
 import { isHlsStreamUrl, startHlsAudio } from '../../lib/hls';
@@ -41,6 +42,14 @@ export function useAlternateAudio(args: {
   const [detectedAudioTracks, setDetectedAudioTracks] = useState<AudioTrackOption[]>(initialAudioTracks);
   const [activeAudioTrack, setActiveAudioTrack] = useState<AudioTrackOption | null>(null);
 
+  // Invalida pedidos de HLS em andamento e reseta o fallback quando a fonte muda
+  useEffect(() => {
+    audioRequestRef.current++;
+    hlsModeRef.current = false;
+    hlsDisabledRef.current = false;
+    pendingSeekRef.current = null;
+  }, [source.src]);
+
   // Stream URL gerenciada com suporte a streaming contínuo HTTP Range 206
   const [resolvedStreamUrl, setResolvedStreamUrl] = useState<string>(() => {
     const s = source.src || '';
@@ -55,7 +64,15 @@ export function useAlternateAudio(args: {
   });
 
   // Fonte de mídia estável memorizada por URL para evitar recarregamento indevido no Vidstack
-  const isRemuxStream = /[?&]audio=/.test(resolvedStreamUrl);
+  const isRemuxStream = /[?&](?:audio|remux)=/.test(resolvedStreamUrl);
+
+  const buildRemuxUrl = (trackIdx: string | number, atTime: number, generation: number, sessionId: string) => {
+    const idxStr = String(trackIdx);
+    const audioParam = idxStr !== '' ? `&audio=${idxStr}` : '';
+    // `routes/proxy.ts` só ativa remux com `audio=0` quando `remux=true` vem junto
+    const explicitRemux = idxStr === '' || idxStr === '0' ? '&remux=true' : '';
+    return `/api/proxy?url=${encodeURIComponent(source.src)}${audioParam}${explicitRemux}&ss=${atTime.toFixed(1)}&gen=${generation}&session=${sessionId}#.mp4`;
+  };
 
   // O token da sessão só precisa existir; trocar token solo por token de sala não recarrega o vídeo
   const accessReady = useAccessReady();
@@ -87,19 +104,19 @@ export function useAlternateAudio(args: {
     sessionManager.updateRunStatus('starting');
 
     const sessionId = sessionManager.getSessionId() || `session_${Date.now()}`;
-    const audioParam = activeTrackIdx !== '' ? `&audio=${activeTrackIdx}` : '';
-    const proxyUrl = `/api/proxy?url=${encodeURIComponent(source.src)}${audioParam}&ss=${targetTime.toFixed(1)}&gen=${generation}&session=${sessionId}#.mp4`;
+    const proxyUrl = buildRemuxUrl(activeTrackIdx, targetTime, generation, sessionId);
     setResolvedStreamUrl(proxyUrl);
     setCurrentTime(targetTime);
     logger.action(`[Player] Pulando para ${formatTime(targetTime)} (refazendo o stream de áudio)`);
   };
 
-  // Handler de troca de áudio / dublagem via remux do FFmpeg (escolha individual do espectador)
-  const handleAudioTrackChange = (track: AudioTrackOption | null) => {
+  // Handler de troca de áudio / dublagem via HLS compartilhado ou remux do FFmpeg (escolha individual do espectador)
+  const handleAudioTrackChange = (track: AudioTrackOption | null, options?: { auto?: boolean }) => {
     setActiveAudioTrack(track);
     if (!track) return;
 
-    logger.action(`[Áudio] Trocando para: ${track.label}`);
+    const auto = Boolean(options?.auto);
+    if (!auto) logger.action(`[Áudio] Trocando para: ${track.label}`);
 
     const videoEl = getVideoElement(playerRef);
 
@@ -110,8 +127,12 @@ export function useAlternateAudio(args: {
 
     const request = ++audioRequestRef.current;
 
-    // Se o usuário selecionou a faixa de áudio padrão (#0 ou primeira faixa), volta para streaming nativo Range 206
-    if (track.index === 0 || track.id === '0' || (detectedAudioTracks.length > 0 && track.id === detectedAudioTracks[0].id)) {
+    const needsConversion = checkAudioSupport(track.codec).supported === false;
+    const isDefaultTrack =
+      track.index === 0 || track.id === '0' || (detectedAudioTracks.length > 0 && track.id === detectedAudioTracks[0].id);
+
+    // Se o usuário selecionou a faixa de áudio padrão e o navegador decodifica esse codec, volta para streaming nativo Range 206
+    if (isDefaultTrack && !needsConversion) {
       if (hlsModeRef.current) {
         // veio do HLS: o novo stream começa do zero, então reaplica o ponto atual quando ficar pronto
         hlsModeRef.current = false;
@@ -133,19 +154,20 @@ export function useAlternateAudio(args: {
 
     // Remux contínuo (um FFmpeg por pessoa, recomeça a cada seek): plano B quando o HLS não se aplica
     const useRemux = (atTime: number) => {
+      const startAt = auto && atTime < 0.5 ? 0 : atTime;
       hlsModeRef.current = false;
       isSwitchingAudioRef.current = true;
-      audioOffsetRef.current = atTime;
-      subtitleManager.setTimeOffset(atTime);
+      audioOffsetRef.current = startAt;
+      subtitleManager.setTimeOffset(startAt);
       setIsBuffering(true);
 
-      const { generation } = sessionManager.evaluateSeek(atTime, false);
+      const { generation } = sessionManager.evaluateSeek(startAt, false);
       sessionManager.updateRunStatus('starting');
 
       const sessionId = sessionManager.getSessionId() || `session_${Date.now()}`;
-      const proxyUrl = `/api/proxy?url=${encodeURIComponent(source.src)}&audio=${trackIdx}&ss=${atTime.toFixed(1)}&gen=${generation}&session=${sessionId}#.mp4`;
+      const proxyUrl = buildRemuxUrl(trackIdx, startAt, generation, sessionId);
       setResolvedStreamUrl(proxyUrl);
-      logger.info(`[Áudio] Gerando stream com "${track.label}" a partir de ${formatTime(atTime)}`);
+      logger.info(`[Áudio] Gerando stream com "${track.label}" a partir de ${formatTime(startAt)}`);
     };
 
     const audioIndex = Number(trackIdx);
@@ -158,7 +180,11 @@ export function useAlternateAudio(args: {
     setIsBuffering(true);
     const fingerprint = sessionManager.getSession()?.source.mediaFingerprint;
     void startHlsAudio(source.src, audioIndex, fingerprint).then((playlist) => {
-      if (request !== audioRequestRef.current) return; // a pessoa já escolheu outra faixa
+      if (request !== audioRequestRef.current) return; // a pessoa já escolheu outra faixa ou trocou de vídeo
+      const videoNow = getVideoElement(playerRef);
+      if (videoNow && !videoNow.paused) {
+        wasPlayingBeforeAudioSwitchRef.current = true;
+      }
       const resumeAt = lastKnownTimeRef.current || curTime;
       if (!playlist) {
         useRemux(resumeAt);
@@ -168,7 +194,9 @@ export function useAlternateAudio(args: {
       audioOffsetRef.current = 0;
       subtitleManager.setTimeOffset(0);
       hlsModeRef.current = true;
-      pendingSeekRef.current = resumeAt;
+      // Na conversão automática logo ao abrir (ainda parado no 00:00), preserva ?t=, retomada do Host e alinhamento da sala
+      const shouldRestorePosition = !auto || resumeAt >= 0.5 || wasPlayingBeforeAudioSwitchRef.current;
+      pendingSeekRef.current = shouldRestorePosition ? resumeAt : null;
       sessionManager.updateRunStatus('starting');
       setResolvedStreamUrl(playlist);
       logger.info(`[Áudio] "${track.label}" via HLS compartilhado a partir de ${formatTime(resumeAt)}`);

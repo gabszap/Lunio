@@ -2,6 +2,7 @@ import { useEffect, useState, type Dispatch, type MutableRefObject, type SetStat
 import type { AudioTrackOption, Chapter, SubtitleTrack, VideoInfo } from '../../types/media';
 import { formatTime } from '../../lib/chapters';
 import { apiFetch } from '../../lib/access';
+import { checkAudioSupport } from '../../lib/audioSupport';
 import { logger } from '../../lib/logger';
 import { isRemoteSource } from '../../lib/linkId';
 import { getYouTubeId, resolveMediaRef } from '../../lib/media';
@@ -191,6 +192,11 @@ export function useMediaInspection(args: {
             setDetectedAudioTracks(audios);
             setActiveAudioTrack(audios[0]);
             logger.info(`[Mídia] ${audios.length} ${audios.length === 1 ? 'faixa' : 'faixas'} de áudio`);
+            const primaryAudio = checkAudioSupport(audios[0].codec);
+            if (primaryAudio.supported === false) {
+              logger.info(`[Áudio] Faixa principal em ${primaryAudio.label} não é suportada por este navegador; convertendo áudio para AAC`);
+              audio.handleAudioTrackChange(audios[0], { auto: true });
+            }
           } else {
             setDetectedAudioTracks(initialAudioTracks);
           }
