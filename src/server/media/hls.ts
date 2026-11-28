@@ -336,6 +336,42 @@ export async function getSegmentFile(id: string, audio: number, index: number): 
   return file;
 }
 
+/**
+ * Encerra lotes FFmpeg em andamento e remove o cache em disco das entradas HLS ligadas a `sourceUrl`
+ * (chamado quando a última sala que tocava essa mídia fecha ou troca de vídeo).
+ */
+export function releaseHlsForUrl(sourceUrl: string): number {
+  if (!sourceUrl) return 0;
+  const targets: HlsMedia[] = [];
+  for (const m of medias.values()) {
+    if (m.sourceUrl === sourceUrl) targets.push(m);
+  }
+  for (const media of targets) {
+    medias.delete(media.id);
+    for (const list of media.batches.values()) {
+      for (const batch of list) {
+        batch.killed = true;
+        if (batch.alive && batch.proc) killTree(batch.proc);
+      }
+    }
+    media.batches.clear();
+    const removeDir = () => {
+      try {
+        fs.rmSync(media.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } catch {
+        // No Windows o FFmpeg recém-encerrado pode levar alguns ms para soltar o arquivo; o sweep limpa depois
+      }
+    };
+    removeDir();
+    if (fs.existsSync(media.dir)) {
+      const t = setTimeout(removeDir, 600);
+      t.unref();
+    }
+    console.log(`[HLS] Cache e lotes da mídia ${media.id} liberados (nenhuma sala ativa).`);
+  }
+  return targets.length;
+}
+
 /** Só para testes. */
 export function resetHlsForTests() {
   for (const m of medias.values()) for (const list of m.batches.values()) for (const b of list) if (b.proc) killTree(b.proc);

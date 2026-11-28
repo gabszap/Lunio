@@ -77,10 +77,12 @@ export async function handleRemux(req: http.IncomingMessage, res: http.ServerRes
   ];
 
   if (seekSeconds > 0) {
-    ffmpegArgs.push('-ss', seekSeconds.toFixed(2));
+    // `-noaccurate_seek` evita descartar o áudio entre o keyframe de vídeo anterior e `-ss` quando `-c:v copy` está ativo,
+    // impedindo o áudio de sair segundos adiantado em relação ao vídeo.
+    ffmpegArgs.push('-noaccurate_seek', '-ss', seekSeconds.toFixed(2));
   }
 
-  ffmpegArgs.push('-i', streamUrl);
+  ffmpegArgs.push('-copyts', '-i', streamUrl);
   ffmpegArgs.push('-map', '0:v:0');
 
   if (audioTrack !== null && audioTrack !== undefined && audioTrack !== '') {
@@ -90,7 +92,7 @@ export async function handleRemux(req: http.IncomingMessage, res: http.ServerRes
   }
 
   ffmpegArgs.push(
-    '-fflags', '+genpts+discardcorrupt',
+    '-fflags', '+discardcorrupt',
     '-c:v', 'copy',
     // HEVC em MP4 fragmentado: o Safari (e o MSE do Chrome) só reconhecem a etiqueta hvc1, não a hev1 que o FFmpeg grava
     ...(tracksCache.get(targetUrl)?.video?.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []),
@@ -98,8 +100,8 @@ export async function handleRemux(req: http.IncomingMessage, res: http.ServerRes
     '-ac', '2',
     '-b:a', '256k',
     '-af', 'aresample=async=1,volume=1.8',
-    '-avoid_negative_ts', 'make_zero',
-    '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+    '-start_at_zero',
+    '-movflags', 'frag_keyframe+empty_moov+default_base_moof+negative_cts_offsets',
     '-f', 'mp4',
     '-'
   );

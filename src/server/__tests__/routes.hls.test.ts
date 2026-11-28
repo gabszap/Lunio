@@ -213,17 +213,35 @@ describe.skipIf(!ready)('HLS compartilhado (áudio alternativo)', () => {
     expect(Date.now() - t0).toBeLessThan(10_000);
   });
 
-  it('o remux antigo continua disponível (fallback)', async () => {
-    const res = await fetch(`${api.base}/api/proxy?url=${encodeURIComponent(mediaUrl)}&audio=2&ss=3&gen=1&session=hls-fallback`, h());
+  it('o remux antigo continua disponível (fallback) sem salto inicial no áudio após seek', async () => {
+    const res = await fetch(`${api.base}/api/proxy?url=${encodeURIComponent(mediaUrl)}&audio=2&ss=3.5&gen=1&session=hls-fallback`, h());
     expect(res.status).toBe(200);
     const reader = res.body!.getReader();
+    const chunks: Buffer[] = [];
     let bytes = 0;
-    while (bytes < 2000) {
+    while (bytes < 120_000) {
       const { value, done } = await reader.read();
       if (done) break;
+      chunks.push(Buffer.from(value));
       bytes += value.length;
     }
     await reader.cancel();
     expect(bytes).toBeGreaterThan(1000);
+
+    const sample = path.join(tmp, 'remux-seek.mp4');
+    fs.writeFileSync(sample, Buffer.concat(chunks));
+    const p = packets(sample);
+    expect(p.audio.length).toBeGreaterThan(3);
+    // Os primeiros pacotes de áudio devem sair contíguos (sem salto de segundos gerado por -accurate_seek)
+    expect(p.audio[1] - p.audio[0]).toBeLessThan(0.2);
+  });
+
+  it('releaseHlsForUrl encerra lotes e apaga o cache HLS da mídia do disco', async () => {
+    const mediaDir = path.join(CACHE, planInfo.id);
+    expect(fs.existsSync(mediaDir)).toBe(true);
+    const released = hls.releaseHlsForUrl(mediaUrl);
+    expect(released).toBeGreaterThanOrEqual(1);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(fs.existsSync(mediaDir)).toBe(false);
   });
 });
