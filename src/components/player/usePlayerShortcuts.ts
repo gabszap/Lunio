@@ -142,7 +142,7 @@ export function usePlayerShortcuts(a: {
           if (activeSubtitle) {
             setActiveSubtitle(null);
           } else if (detectedSubtitles.length > 0) {
-            setActiveSubtitle(detectedSubtitles[0]);
+            setActiveSubtitle(detectedSubtitles.find((s) => !s.unsupported) || detectedSubtitles[0]);
           }
           break;
         case 'KeyG':

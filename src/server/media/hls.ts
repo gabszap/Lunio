@@ -55,6 +55,8 @@ interface Batch {
 interface HlsMedia {
   id: string;
   sourceUrl: string;
+  /** Todas as URLs de origem que referenciaram esta entrada (útil quando duas salas compartilham o mesmo fingerprint). */
+  sourceUrls: Set<string>;
   dir: string;
   plan: HlsPlan;
   batches: Map<number, Batch[]>; // por faixa de áudio
@@ -136,8 +138,11 @@ export async function startHls(params: { url: string; audio: number; fingerprint
       plan = buildPlan(keyframes, tracks.duration);
       fs.writeFileSync(planFile, JSON.stringify(plan));
     }
-    media = { id, sourceUrl: url, dir, plan, batches: new Map() };
+    media = { id, sourceUrl: url, sourceUrls: new Set([url]), dir, plan, batches: new Map() };
     medias.set(id, media);
+  } else {
+    media.sourceUrl = url;
+    media.sourceUrls.add(url);
   }
   fs.mkdirSync(audioDir(media, audio), { recursive: true });
   touchCacheFile(media.dir);
@@ -190,6 +195,10 @@ async function startBatch(media: HlsMedia, audio: number, start: number): Promis
   removeWorkFiles(dir);
 
   const streamUrl = await resolveFinalCdnUrl(media.sourceUrl);
+  // A entrada pode ter sido liberada enquanto o resolver aguardava rede: evita subir FFmpeg órfão
+  if (medias.get(media.id) !== media) {
+    throw new HlsError('unknown_media', 404, 'Mídia não registrada (recarregue).');
+  }
   const b0 = plan.boundaries[start];
   const times = plan.boundaries.slice(start + 1, end).map((t) => (t - b0).toFixed(3));
   const args = [
@@ -298,6 +307,7 @@ async function ensureCovered(media: HlsMedia, audio: number, index: number) {
   ensureLocks.set(key, tail);
   await prev;
   try {
+    if (medias.get(media.id) !== media) return;
     if (fs.existsSync(finalFile(media, audio, index))) return;
     const live = liveBatches(media, audio);
     const covering = live.find((b) => index >= b.start && index < b.end && index - b.frontier <= MAX_WAIT_AHEAD && index >= b.frontier - 1);
@@ -338,6 +348,9 @@ export async function getSegmentFile(id: string, audio: number, index: number): 
     const deadline = Date.now() + SEGMENT_WAIT_MS;
     let retried = false;
     while (!fs.existsSync(file)) {
+      if (medias.get(id) !== media) {
+        throw new HlsError('unknown_media', 404, 'Mídia não registrada (recarregue).');
+      }
       if (Date.now() > deadline) throw new HlsError('timeout', 504, 'O segmento demorou demais.');
       const stillWorking = liveBatches(media, audio).some((b) => index >= b.start && index < b.end);
       if (!stillWorking && !fs.existsSync(file)) {
@@ -353,15 +366,28 @@ export async function getSegmentFile(id: string, audio: number, index: number): 
   return file;
 }
 
+export interface HlsMediaRef {
+  url?: string;
+  fingerprint?: string;
+}
+
+function matchesHlsMedia(m: HlsMedia, ref: HlsMediaRef): boolean {
+  if (ref.url && (m.sourceUrl === ref.url || m.sourceUrls.has(ref.url))) return true;
+  if (ref.fingerprint && ref.fingerprint.length > 3 && m.id === mediaId(ref.fingerprint)) return true;
+  return false;
+}
+
 /**
- * Encerra lotes FFmpeg em andamento e remove o cache em disco das entradas HLS ligadas a `sourceUrl`
- * (chamado quando a última sala que tocava essa mídia fecha ou troca de vídeo).
+ * Encerra lotes FFmpeg em andamento e remove o cache em disco das entradas HLS ligadas a `candidate`
+ * que não estejam mais referenciadas por nenhuma mídia em `activeMedias` (por URL ou fingerprint).
  */
-export function releaseHlsForUrl(sourceUrl: string): number {
-  if (!sourceUrl) return 0;
+export function releaseUnusedHls(candidate: HlsMediaRef, activeMedias: HlsMediaRef[] = []): number {
+  if (!candidate.url && !(candidate.fingerprint && candidate.fingerprint.length > 3)) return 0;
   const targets: HlsMedia[] = [];
   for (const m of medias.values()) {
-    if (m.sourceUrl === sourceUrl) targets.push(m);
+    if (!matchesHlsMedia(m, candidate)) continue;
+    if (activeMedias.some((active) => matchesHlsMedia(m, active))) continue;
+    targets.push(m);
   }
   for (const media of targets) {
     medias.delete(media.id);
@@ -387,6 +413,14 @@ export function releaseHlsForUrl(sourceUrl: string): number {
     console.log(`[HLS] Cache e lotes da mídia ${media.id} liberados (nenhuma sala ativa).`);
   }
   return targets.length;
+}
+
+/**
+ * Encerra lotes FFmpeg em andamento e remove o cache em disco das entradas HLS ligadas a `sourceUrl`.
+ */
+export function releaseHlsForUrl(sourceUrl: string): number {
+  if (!sourceUrl) return 0;
+  return releaseUnusedHls({ url: sourceUrl });
 }
 
 /** Só para testes. */

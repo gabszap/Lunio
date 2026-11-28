@@ -147,16 +147,21 @@ def parse_seekhead(data: bytes, seekhead: dict[str, Any]) -> dict[int, int]:
 
 
 def discover_seekhead(head: bytes) -> tuple[dict[str, Any] | None, dict[int, int]]:
-    """Localiza e analisa o elemento SeekHead principal no buffer inicial."""
+    """Localiza e combina todas as entradas de SeekHead presentes no buffer inicial."""
     candidates = [c for c in segment_children(head) if c["id"] == SEEKHEAD_ID]
+    primary: dict[str, Any] | None = None
+    merged: dict[int, int] = {}
     for candidate in candidates:
         try:
             seeks = parse_seekhead(head, candidate)
             if seeks:
-                return candidate, seeks
+                if primary is None:
+                    primary = candidate
+                for elem_id, pos in seeks.items():
+                    merged.setdefault(elem_id, pos)
         except Exception:
             continue
-    return None, {}
+    return primary, merged
 
 
 def parse_attachments(data: bytes) -> list[dict[str, Any]]:

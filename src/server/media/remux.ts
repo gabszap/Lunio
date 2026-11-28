@@ -47,7 +47,13 @@ export async function handleRemux(req: http.IncomingMessage, res: http.ServerRes
   // o download). Mesma geração e mesmo ponto = mesma mídia: reaproveita o FFmpeg e o que ele já gerou
   // em vez de matar o processo e recomeçar do `ss`.
   const existing = activeRemuxProcesses.get(remuxKey);
-  if (existing && existing.generation === generation && existing.seek === seekSeconds && existing.audio === audioTrack) {
+  if (
+    existing &&
+    existing.url === targetUrl &&
+    existing.generation === generation &&
+    existing.seek === seekSeconds &&
+    existing.audio === audioTrack
+  ) {
     if (existing.attach(req, res, rangeStart)) {
       console.log(`[MediaProxy] ⏯️ Reconexão do navegador: retomando remux existente a partir do byte ${rangeStart} [Geração ${generation}]`);
       return;
@@ -77,8 +83,8 @@ export async function handleRemux(req: http.IncomingMessage, res: http.ServerRes
   ];
 
   if (seekSeconds > 0) {
-    // `-noaccurate_seek` evita descartar o áudio entre o keyframe de vídeo anterior e `-ss` quando `-c:v copy` está ativo,
-    // impedindo o áudio de sair segundos adiantado em relação ao vídeo.
+    // `-noaccurate_seek` começa no keyframe de vídeo anterior (limitação inerente de `-c:v copy`), evitando descartar
+    // o áudio entre esse keyframe e `-ss` e impedindo o áudio de sair segundos adiantado em relação ao vídeo.
     ffmpegArgs.push('-noaccurate_seek', '-ss', seekSeconds.toFixed(2));
   }
 

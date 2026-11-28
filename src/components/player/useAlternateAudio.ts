@@ -126,7 +126,9 @@ export function useAlternateAudio(args: {
     const isCurrentlyPlaying = videoEl ? !videoEl.paused : !paused;
     wasPlayingBeforeAudioSwitchRef.current = isCurrentlyPlaying;
 
-    const curTime = currentTime || videoEl?.currentTime || playerRef.current?.currentTime || 0;
+    const curTime = isSwitchingAudioRef.current
+      ? lastKnownTimeRef.current || currentTime || 0
+      : lastKnownTimeRef.current || currentTime || videoEl?.currentTime || playerRef.current?.currentTime || 0;
 
     const request = ++audioRequestRef.current;
 

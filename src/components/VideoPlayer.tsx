@@ -347,6 +347,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     wasPlayingBeforeAudioSwitchRef,
     wasPlayingBeforeSeekRef,
     pendingPlayRef,
+    pendingSeekRef: audio.pendingSeekRef,
     lastKnownTimeRef,
     isExplicitSeekingRef,
     handleSeekRef,
@@ -682,8 +683,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         <SubtitlePreparingBadge label={activeSubtitle?.label} status={subs.subtitlePreparationStatus} />
       )}
 
-      {/* Falha na legenda obrigatória (Gating v8) */}
-      {subs.subtitleFailurePrompt && readiness.selectedSubtitle.required && (
+      {/* Falha na legenda obrigatória ou legenda bitmap sem suporte (PGS/VobSub) */}
+      {subs.subtitleFailurePrompt &&
+        (readiness.selectedSubtitle.required || subs.subtitleFailurePrompt.code === 'BITMAP_NOT_SUPPORTED') && (
         <SubtitleFailurePrompt
           prompt={subs.subtitleFailurePrompt}
           hasNext={Boolean(subs.findNextSubtitle())}
@@ -699,6 +701,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           onBack={onBack}
           onReconnect={() => {
             setPlaybackError(null);
+            isSwitchingAudioRef.current = false;
+            audioOffsetRef.current = 0;
+            audio.hlsModeRef.current = false;
+            audio.pendingSeekRef.current = null;
             const ytId = getYouTubeId(source.src);
             if (ytId) {
               setResolvedStreamUrl(`youtube/${ytId}`);

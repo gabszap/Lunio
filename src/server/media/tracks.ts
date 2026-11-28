@@ -217,6 +217,13 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
       continue;
     }
 
+    // Outros tipos de stream (ex.: Data/tmcd): zera o stream atual para não vazar título/BPS na faixa anterior
+    if (/^Stream #0:\d+/i.test(line)) {
+      currentChapter = null;
+      currentStream = null;
+      continue;
+    }
+
     // Metadados de Anexo (fontes embutidas TTF/OTF)
     const filenameMatch = line.match(/^filename\s*:\s*(.+)$/i);
     if (filenameMatch && currentStream) {
@@ -324,10 +331,23 @@ export function parseTracks(stderr: string, targetUrl: string, streamUrl: string
   }
   for (const list of audioGroups.values()) {
     if (list.length <= 1) continue;
-    list.forEach((a, idx) => {
-      const hint = a.rawTitle && !a.title.includes(a.rawTitle) ? a.rawTitle : `#${idx + 1}`;
-      a.title = `${a.title} (${hint})`;
-    });
+    for (const a of list) {
+      if (a.rawTitle && !a.title.includes(a.rawTitle)) {
+        a.title = `${a.title} (${a.rawTitle})`;
+      }
+    }
+    const tied = new Map<string, any[]>();
+    for (const a of list) {
+      const group = tied.get(a.title) || [];
+      group.push(a);
+      tied.set(a.title, group);
+    }
+    for (const group of tied.values()) {
+      if (group.length <= 1) continue;
+      group.forEach((a, idx) => {
+        a.title = `${a.title} #${idx + 1}`;
+      });
+    }
   }
 
   // Português do Brasil x de Portugal: o arquivo marca as duas como "por" (ex.: Netflix usa só o título,

@@ -108,7 +108,7 @@ export function usePlayerEventHandlers(args: {
     }
   };
   const onTimeUpdate = (detail: any) => {
-    if (isSwitchingAudioRef.current) return;
+    if (isSwitchingAudioRef.current || pendingSeekRef.current !== null) return;
     const t = typeof detail === 'number' ? detail : detail?.currentTime;
     if (t !== undefined && isFinite(t)) {
       if (t > lastKnownTimeRef.current + 0.05) {

@@ -473,6 +473,50 @@ class TestDiscoverTracks(unittest.TestCase):
         self.assertEqual(entries[0]["codec_id"], "S_TEXT/ASS")
         self.assertEqual(entries[0]["language"], "eng")
 
+    def test_merges_multiple_seekheads_and_rejects_oversized_or_out_of_bounds_tracks(self):
+        from mkv_extractor import matroska
+        from mkv_extractor.errors import MatroskaStructureError
+
+        el = self._el
+        track_entry = el(
+            0xAE,
+            el(0xD7, b"\x02") + el(0x83, b"\x11") + el(0x86, b"S_TEXT/ASS") + el(0x22B59C, b"por"),
+        )
+        tracks_el = el(0x1654AE6B, track_entry)
+        padding = el(0xEC, b"\x00" * 512)
+
+        def seekhead_for(elem_id: int, position: int) -> bytes:
+            entry = el(0x4DBB, el(0x53AB, elem_id.to_bytes(4, "big")) + el(0x53AC, position.to_bytes(4, "big")))
+            return el(0x114D9B74, entry)
+
+        sh1 = seekhead_for(matroska.INFO_ID, 0)
+        sh2_len = len(seekhead_for(matroska.TRACKS_ID, 0))
+        tracks_pos = len(sh1) + sh2_len + len(padding)
+        sh2 = seekhead_for(matroska.TRACKS_ID, tracks_pos)
+        blob = el(0x1A45DFA3, b"\x00" * 4) + el(0x18538067, sh1 + sh2 + padding + tracks_el)
+        segment_data_start, _ = matroska.find_segment(blob)
+        short_head = blob[: segment_data_start + len(sh1) + sh2_len + 16]
+
+        def fake_read_range(url, start, end, timeout=60, verbose=False):
+            return blob[start : end + 1]
+
+        # 1. Segundo SeekHead tem TRACKS_ID e deve ser mesclado no discover_seekhead
+        with mock.patch.object(matroska, "read_range", side_effect=fake_read_range):
+            _, entries = matroska.discover_tracks("http://cdn/x.mkv", len(blob), segment_data_start, short_head)
+        self.assertEqual(entries[0]["track_number"], 2)
+
+        # 2. Exceder max_tracks_bytes levanta MatroskaStructureError
+        with mock.patch.object(matroska, "read_range", side_effect=fake_read_range):
+            with self.assertRaises(MatroskaStructureError):
+                matroska.discover_tracks("http://cdn/x.mkv", len(blob), segment_data_start, short_head, max_tracks_bytes=8)
+
+        # 3. Posição fora dos limites do Segment levanta MatroskaStructureError
+        bad_sh = seekhead_for(matroska.TRACKS_ID, 9_999_999)
+        bad_blob = el(0x1A45DFA3, b"\x00" * 4) + el(0x18538067, bad_sh + padding)
+        bad_seg_start, _ = matroska.find_segment(bad_blob)
+        with self.assertRaises(MatroskaStructureError):
+            matroska.discover_tracks("http://cdn/x.mkv", len(bad_blob), bad_seg_start, bad_blob)
+
 
 if __name__ == "__main__":
     unittest.main()

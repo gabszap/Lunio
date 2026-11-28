@@ -236,11 +236,21 @@ describe.skipIf(!ready)('HLS compartilhado (áudio alternativo)', () => {
     expect(p.audio[1] - p.audio[0]).toBeLessThan(0.2);
   });
 
-  it('releaseHlsForUrl encerra lotes e apaga o cache HLS da mídia do disco', async () => {
+  it('releaseUnusedHls preserva o HLS enquanto outra sala usar o mesmo fingerprint e limpa quando ambas fecham', async () => {
     const mediaDir = path.join(CACHE, planInfo.id);
     expect(fs.existsSync(mediaDir)).toBe(true);
-    const released = hls.releaseHlsForUrl(mediaUrl);
-    expect(released).toBeGreaterThanOrEqual(1);
+
+    // Outra sala com URL diferente (ex.: outro token de debrid) mas o mesmo fingerprint mantém o cache vivo
+    const kept = hls.releaseUnusedHls(
+      { url: mediaUrl, fingerprint },
+      [{ url: `${fixture.base}/hls.mkv?token=sala2`, fingerprint }]
+    );
+    expect(kept).toBe(0);
+    expect(fs.existsSync(mediaDir)).toBe(true);
+
+    // Sem nenhuma sala ativa usando essa URL nem esse fingerprint: encerra lotes e apaga o cache
+    const released = hls.releaseUnusedHls({ url: mediaUrl, fingerprint }, []);
+    expect(released).toBe(1);
     await new Promise((r) => setTimeout(r, 700));
     expect(fs.existsSync(mediaDir)).toBe(false);
   });

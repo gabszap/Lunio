@@ -9,7 +9,7 @@ import { isOriginAllowed } from './cors';
 import { checkRate, clientIp } from './limits';
 import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, playlistUrlKey } from '../types/sync';
 import { warmUpMedia } from './media/resolver';
-import { releaseHlsForUrl } from './media/hls';
+import { releaseUnusedHls, type HlsMediaRef } from './media/hls';
 import { pruneRoomUploads, uploadIdFromUrl } from './media/uploads';
 import { uploadIndex } from './media/uploadIndex';
 import { roomStore, type PersistedRoom, type RoomStore } from './roomStore';
@@ -1106,22 +1106,27 @@ export class RoomManager {
     this.persistTimers.delete(roomId);
     this.lastPersisted.delete(roomId);
     const closedAt = Date.now();
-    const closedMediaUrl = room.media?.url;
+    const closedMedia: HlsMediaRef | undefined = room.media
+      ? { url: room.media.url, fingerprint: room.media.fingerprint }
+      : undefined;
     this.rooms.delete(roomId);
     this.closedRooms.set(roomId, closedAt);
-    this.releaseUnusedMediaHls(closedMediaUrl);
+    this.releaseUnusedMediaHls(closedMedia);
     uploadIndex.closeRoom(roomId, closedAt); // persiste nos metadados: o prazo sobrevive ao restart
     this.track(this.store.remove(roomId)); // sala fechada não guarda nem a fila
     console.log(`[WatchParty] 🧹 Sala vazia "${roomId}" encerrada após ${EMPTY_ROOM_TTL_MS / 1000}s sem ninguém.`);
   }
 
-  /** Libera cache e lotes HLS em andamento de uma mídia quando nenhuma sala aberta continua tocando ela. */
-  private releaseUnusedMediaHls(mediaUrl: string | undefined) {
-    if (!mediaUrl) return;
+  /** Libera cache e lotes HLS em andamento de uma mídia quando nenhuma sala aberta continua tocando ela (por URL ou fingerprint). */
+  private releaseUnusedMediaHls(media: HlsMediaRef | undefined) {
+    if (!media?.url && !media?.fingerprint) return;
+    const activeMedias: HlsMediaRef[] = [];
     for (const active of this.rooms.values()) {
-      if (active.media?.url === mediaUrl) return;
+      if (active.media) {
+        activeMedias.push({ url: active.media.url, fingerprint: active.media.fingerprint });
+      }
     }
-    releaseHlsForUrl(mediaUrl);
+    releaseUnusedHls(media, activeMedias);
   }
 
   /** O Host antigo não voltou dentro da janela: o primeiro conectado assume (a regra de quando o Host sai). */
@@ -1707,7 +1712,9 @@ export class RoomManager {
           mediaUrl = known.url;
           ownerId = known.ownerId;
         }
-        const previousMediaUrl = currentRoom.media?.url;
+        const previousMedia: HlsMediaRef | undefined = currentRoom.media
+          ? { url: currentRoom.media.url, fingerprint: currentRoom.media.fingerprint }
+          : undefined;
         const newGeneration = (currentRoom.media?.generation || 0) + 1;
         currentRoom.media = {
           generation: newGeneration,
@@ -1740,8 +1747,11 @@ export class RoomManager {
         this.clearAutoPause(currentRoom);
         this.clearRoomPreview(currentRoom.roomId);
         console.log(`[WatchParty] 🎬 Nova mídia definida na sala "${currentRoom.roomId}": "${msg.media.title}"`);
-        if (previousMediaUrl && previousMediaUrl !== mediaUrl) {
-          this.releaseUnusedMediaHls(previousMediaUrl);
+        if (
+          previousMedia &&
+          (previousMedia.url !== currentRoom.media.url || previousMedia.fingerprint !== currentRoom.media.fingerprint)
+        ) {
+          this.releaseUnusedMediaHls(previousMedia);
         }
         // Trocou de vídeo: o envio que estava tocando (e mais nenhum item da sala) pode sair do disco
         pruneRoomUploads(currentRoom.roomId, this.referencedUploadIds(currentRoom.roomId));

@@ -43,7 +43,7 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
           aria-expanded={false}
           aria-controls="room-member-strip"
           aria-label={t('Mostrar participantes ({n})', { n: ordered.length })}
-          className="absolute left-1/2 -translate-x-1/2 inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-lu-elevated/95 border border-lu-border-strong text-[11px] font-medium text-lu-muted hover:text-lu-text shadow-md opacity-0 group-hover/restore:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 whitespace-nowrap"
+          className="absolute left-1/2 -translate-x-1/2 inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-lu-elevated/95 border border-lu-border-strong text-[11px] font-medium text-lu-muted hover:text-lu-text shadow-md opacity-0 [@media(hover:none)]:opacity-100 group-hover/restore:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 whitespace-nowrap"
         >
           <ChevronUp size={13} aria-hidden="true" />
           <span>{t('Mostrar participantes ({n})', { n: ordered.length })}</span>
@@ -63,7 +63,7 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
           aria-controls="room-member-strip"
           aria-label={t('Ocultar participantes')}
           title={t('Ocultar participantes')}
-          className="absolute -top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-lu-elevated/95 border border-lu-border-strong text-[11px] font-medium text-lu-muted hover:text-lu-text shadow-md opacity-0 group-hover/strip:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 whitespace-nowrap"
+          className="absolute -top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-lu-elevated/95 border border-lu-border-strong text-[11px] font-medium text-lu-muted hover:text-lu-text shadow-md opacity-0 [@media(hover:none)]:opacity-100 group-hover/strip:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 whitespace-nowrap"
         >
           <ChevronDown size={13} aria-hidden="true" />
           <span>{t('Ocultar participantes')}</span>

@@ -95,7 +95,12 @@ export const VideoStatsOverlay: React.FC<VideoStatsOverlayProps> = ({
     : t('Direto (Range)');
 
   const activeRange = bufferedRanges.find((r) => currentTime >= r.start - 1.5 && currentTime <= r.end + 0.5);
-  const bufferAhead = activeRange ? Math.max(0, activeRange.end - currentTime) : Math.max(0, buffered - currentTime);
+  const bufferAhead =
+    bufferedRanges.length > 0
+      ? activeRange
+        ? Math.max(0, activeRange.end - currentTime)
+        : 0
+      : Math.max(0, buffered - currentTime);
 
   const width = live.width || videoInfo?.width || 0;
   const height = live.height || videoInfo?.height || 0;
@@ -118,8 +123,14 @@ export const VideoStatsOverlay: React.FC<VideoStatsOverlayProps> = ({
         .join(' · ')
     : '—';
 
+  const unsupportedKind = (() => {
+    const raw = (activeSubtitle?.codec || '').toLowerCase();
+    if (raw.includes('pgs')) return 'PGS';
+    if (raw.includes('dvd') || raw.includes('vob')) return 'VobSub';
+    return t('imagem');
+  })();
   const subtitleLine = activeSubtitle
-    ? `${activeSubtitle.label} (${activeSubtitle.unsupported ? 'PGS' : activeSubtitle.type.toUpperCase()})`
+    ? `${activeSubtitle.label} (${activeSubtitle.unsupported ? unsupportedKind : activeSubtitle.type.toUpperCase()})`
     : t('Desativada');
 
   const dropPct = live.totalFrames > 0 ? ((live.droppedFrames / live.totalFrames) * 100).toFixed(1) : '0.0';
@@ -145,7 +156,7 @@ export const VideoStatsOverlay: React.FC<VideoStatsOverlayProps> = ({
     <aside
       id="video-stats-overlay"
       aria-label={t('Estatísticas do vídeo')}
-      className="pointer-events-auto absolute top-16 left-3 sm:left-6 z-40 w-[min(420px,calc(100%-1.5rem))] rounded-[12px] bg-lu-bg/88 border border-lu-border-strong backdrop-blur-md shadow-xl px-3.5 py-3 text-[12px] leading-relaxed select-text"
+      className="pointer-events-auto absolute top-16 left-3 sm:left-6 z-40 w-[min(420px,calc(100%-1.5rem))] rounded-[12px] bg-lu-bg2/95 border border-lu-border-strong shadow-xl px-3.5 py-3 text-[12px] leading-relaxed select-text"
     >
       <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-lu-border">
         <span className="font-semibold text-lu-text tracking-[0.01em]">{t('Estatísticas do vídeo')}</span>

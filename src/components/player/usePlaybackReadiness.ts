@@ -102,7 +102,7 @@ export function usePlaybackReadiness(args: {
         const expected = syncManager.getExpectedPosition();
         if (expected > 2) {
           logger.info(`[Sala] Retomando a sala em ${formatTime(expected)}${roomState.playback.playing ? ' (tocando)' : ''}`);
-          handleSeekRef.current(expected);
+          handleSeekRef.current(expected, { playing: roomState.playback.playing });
           if (roomState.playback.playing) {
             videoEl.play().catch(() => {});
             setPaused(false);

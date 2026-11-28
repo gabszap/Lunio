@@ -143,4 +143,34 @@ describe('parseAudioChannels e detalhes de áudio/legenda em parseTracks', () =>
     expect(res.audios[0].bitrateKbps).toBe(640);
     expect(res.audios[1].bitrateKbps).toBe(1536);
   });
+
+  it('desambigua faixas de áudio duplicadas com mesmo título genérico e isola metadados de streams Data', () => {
+    const out = [
+      "Input #0, matroska,webm, from 'ep2.mkv':",
+      '  Stream #0:0: Video: h264 (High), yuv420p, 1920x1080, 23.98 fps',
+      '  Stream #0:1(eng): Audio: eac3, 48000 Hz, stereo, fltp (default)',
+      '    Metadata:',
+      '      title           : Stereo',
+      '  Stream #0:2(eng): Audio: ac3, 48000 Hz, stereo, fltp',
+      '    Metadata:',
+      '      title           : Stereo',
+      '  Stream #0:3(jpn): Audio: aac, 48000 Hz, stereo, fltp',
+      '  Stream #0:4(jpn): Audio: flac, 48000 Hz, stereo, s16',
+      '  Stream #0:5: Data: none',
+      '    Metadata:',
+      '      title           : Timecode Track',
+      '      BPS             : 9999999',
+    ].join('\n');
+
+    const res = parseTracks(out, 'https://exemplo.test/ep2.mkv', 'https://exemplo.test/ep2.mkv');
+    expect(res.audios.map((a) => a.title)).toEqual([
+      '🇺🇸 Inglês (Stereo) #1',
+      '🇺🇸 Inglês (Stereo) #2',
+      '🇯🇵 Japonês #1',
+      '🇯🇵 Japonês #2',
+    ]);
+    // Metadados do stream Data não vazam para a faixa de áudio imediatamente anterior
+    expect(res.audios[3].rawTitle).toBe('');
+    expect(res.audios[3].bitrateKbps).toBeUndefined();
+  });
 });
