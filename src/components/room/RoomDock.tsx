@@ -4,7 +4,7 @@ import { formatTime } from '../../lib/chapters';
 import { t } from '../../lib/i18n';
 import { copyText } from '../../lib/recent';
 import { syncManager } from '../../lib/sync';
-import { LiveControlsVisible, ScreenShareControl } from '../player/ScreenShare';
+import { RoomControlsVisibility, ScreenShareControl } from '../player/ScreenShare';
 import { cx, useDismiss } from '../ui';
 
 export interface RoomDockProps {
@@ -44,7 +44,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   const [shareAt, setShareAt] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
   const [hovered, setHovered] = useState(false);
-  const liveControlsVisible = useContext(LiveControlsVisible);
+  const { dock: controlsVisible } = useContext(RoomControlsVisibility);
 
   const shareRef = useRef<HTMLDivElement>(null);
   const copiedTimerRef = useRef<number | null>(null);
@@ -76,7 +76,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   const pill = (
     <div
       id="room-dock"
-      data-live-controls-hidden={!isFullscreen && !liveControlsVisible && !hovered && !anyMenuOpen}
+      data-live-controls-hidden={!isFullscreen && !controlsVisible && !hovered && !anyMenuOpen}
       onPointerEnter={(event) => {
         if (!isFullscreen && event.pointerType !== 'touch') setHovered(true);
       }}

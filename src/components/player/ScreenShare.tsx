@@ -6,7 +6,7 @@ import { getLang, t } from '../../lib/i18n';
 import { Dot, GhostButton, Hint, IconButton, MenuItem, MenuPanel, Modal, ModalHeader, PrimaryButton, Spinner, cx, useDismiss } from '../ui';
 import { useScreenShare, type ScreenShareValue } from './ScreenShareContext';
 
-export const LiveControlsVisible = createContext(true);
+export const RoomControlsVisibility = createContext({ dock: true, live: true });
 
 const floatingCard = 'bg-lu-surface/90 backdrop-blur-md border border-lu-border shadow-[0_16px_40px_rgba(0,0,0,0.45)]';
 
@@ -181,7 +181,7 @@ const barInfo = 'inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full bg-wh
 const Divider: React.FC = () => <span className="w-px h-6 bg-lu-border mx-1 flex-none" aria-hidden="true" />;
 
 const LiveBar: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const visible = useContext(LiveControlsVisible);
+  const { live: visible } = useContext(RoomControlsVisibility);
   const [hovered, setHovered] = useState(false);
   return (
     <div

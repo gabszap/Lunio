@@ -7,6 +7,27 @@ const pickPortugueseAudio = async (page: import('@playwright/test').Page) => {
 };
 
 test.describe('Watch Party', () => {
+  test('a barra da sala recolhe por inatividade sem uma transmissão ativa', async ({ browser }) => {
+    const host = await newUser(browser);
+    try {
+      await createRoom(host.page, 'Ana');
+      await waitReady(host.page);
+      const dock = host.page.locator('#room-dock');
+      await host.page.mouse.move(500, 300);
+      await expect(dock).toHaveCSS('opacity', '0');
+      await expect(dock).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 24)');
+      await host.page.mouse.move(520, 320);
+      await expect(dock).toHaveCSS('opacity', '1');
+      await expect(dock).toHaveCSS('transform', 'none');
+      await host.page.locator('#btn-dock-share').click();
+      await expect(host.page.getByRole('menuitem', { name: 'Link da sala' })).toBeVisible();
+      await host.page.mouse.move(500, 300);
+      await expect(dock).toHaveCSS('opacity', '1');
+    } finally {
+      await host.context.close();
+    }
+  });
+
   test('fila: quando o vídeo acaba, o próximo começa sozinho para todos', async ({ browser }) => {
     const host = await newUser(browser);
     const guest = await newUser(browser);

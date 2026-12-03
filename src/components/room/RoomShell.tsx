@@ -11,7 +11,7 @@ import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, type PlaylistItem, type RoomSta
 import type { SourceCommit } from '../home/types';
 import { PlayerConsole } from '../PlayerConsole';
 import { useScreenShare } from '../player/ScreenShareContext';
-import { LiveControlsVisible } from '../player/ScreenShare';
+import { RoomControlsVisibility } from '../player/ScreenShare';
 import { useControlsVisibility } from '../player/useControlsVisibility';
 import { GhostButton, Modal, ModalHeader, PrimaryButton } from '../ui';
 import { RoomHeader } from './RoomHeader';
@@ -110,10 +110,20 @@ export const RoomShell: React.FC<RoomShellProps> = ({
   const screenLive =
     screenShare.host.status === 'live' || screenShare.host.status === 'starting' || screenShare.covering;
   const showMediaStage = hasSource || screenLive;
-  const { controlsVisible, resetControlsTimer } = useControlsVisibility(!screenLive);
+  const { controlsVisible: dockVisible, resetControlsTimer: resetDockTimer } = useControlsVisibility(false);
+  const { controlsVisible: liveVisible, resetControlsTimer: resetLiveTimer } = useControlsVisibility(!screenLive);
   useEffect(() => {
-    if (screenLive) resetControlsTimer();
-  }, [screenLive, resetControlsTimer]);
+    resetDockTimer();
+  }, [resetDockTimer]);
+  useEffect(() => {
+    if (screenLive) resetLiveTimer();
+  }, [screenLive, resetLiveTimer]);
+
+  const revealControls = ({ target }: React.SyntheticEvent<HTMLDivElement>) => {
+    if (!(target instanceof Element)) return;
+    if (!target.closest('.lu-live-stage-bar')) resetDockTimer();
+    if (screenLive && !target.closest('#room-dock')) resetLiveTimer();
+  };
 
   useRoomPreviewPublisher({
     connected: room.connected,
@@ -225,11 +235,11 @@ export const RoomShell: React.FC<RoomShellProps> = ({
         {/* Coluna esquerda: Palco (Telas 2/4 ou Tela 3 16:9) + MemberStrip (Tela 3) + RoomDock */}
         <div
           className="flex-1 min-w-0 min-h-0 flex flex-col gap-2.5"
-          onPointerMove={screenLive ? resetControlsTimer : undefined}
-          onPointerDown={screenLive ? resetControlsTimer : undefined}
-          onFocus={screenLive ? resetControlsTimer : undefined}
+          onPointerMove={revealControls}
+          onPointerDown={revealControls}
+          onFocus={revealControls}
         >
-          <LiveControlsVisible.Provider value={!screenLive || controlsVisible}>
+          <RoomControlsVisibility.Provider value={{ dock: dockVisible, live: liveVisible }}>
             <div className="room-stage-container flex-1 min-h-0 relative z-0 flex items-center justify-center">
               {renderPlayer({
                 roomState,
@@ -270,7 +280,7 @@ export const RoomShell: React.FC<RoomShellProps> = ({
             )}
 
             <RoomDock {...dockProps} />
-          </LiveControlsVisible.Provider>
+          </RoomControlsVisibility.Provider>
         </div>
 
         {/* Coluna direita: Barra lateral acoplada (Pedidos · Fila · Chat · Membros) */}

@@ -386,6 +386,9 @@ test.describe('transmissão de tela (motor falso)', () => {
       await expect(bar).toHaveCSS('opacity', '1');
       await expect(bar).toHaveCSS('transform', 'none');
     }
+    await stopBtn(host.page).hover();
+    await expect(dock).toHaveCSS('opacity', '0');
+    await expect(liveBar).toHaveCSS('opacity', '1');
   });
 
   test('o Host remove o vídeo atual sem fechar a sala, a fila ou a live', async ({ browser }) => {
