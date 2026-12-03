@@ -219,6 +219,8 @@ test.describe('transmissão de tela (motor falso)', () => {
     await host.page.getByRole('button', { name: 'Esconder a prévia' }).click();
     await expect(backdrop(host.page)).toHaveCount(0);
     await expect(video(host.page)).toBeHidden();
+    await expect(host.page.getByText('Prévia oculta', { exact: true })).toBeVisible();
+    await expect(canvas(guest.page)).toBeVisible();
     await host.page.getByRole('button', { name: 'Ver a prévia' }).click();
     await expect(backdrop(host.page)).toBeVisible();
 
@@ -365,6 +367,54 @@ test.describe('transmissão de tela (motor falso)', () => {
     await shareBtn(host.page).click();
     await expect(host.page.getByText('Você cancelou a seleção da tela.')).toBeVisible();
     await host.context.close();
+  });
+
+  test('recolhe e revela as duas barras do Host com deslocamento vertical', async ({ browser }) => {
+    const host = await user(browser);
+    await createRoom(host.page, 'Ana');
+    await waitReady(host.page);
+    await startSharing(host.page);
+    const liveBar = stopBtn(host.page).locator('..');
+    const dock = host.page.locator('#room-dock');
+    await reveal(host.page);
+    for (const bar of [liveBar, dock]) {
+      await expect(bar).toHaveCSS('opacity', '0');
+      await expect(bar).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 24)');
+    }
+    await reveal(host.page);
+    for (const bar of [liveBar, dock]) {
+      await expect(bar).toHaveCSS('opacity', '1');
+      await expect(bar).toHaveCSS('transform', 'none');
+    }
+  });
+
+  test('o Host remove o vídeo atual sem fechar a sala, a fila ou a live', async ({ browser }) => {
+    const host = await user(browser);
+    const guest = await user(browser);
+    const code = await createRoom(host.page, 'Ana');
+    await joinRoom(guest.page, code, 'Bia');
+    await waitReady(host.page);
+    await host.page.getByLabel('Link para adicionar à fila').fill('http://127.0.0.1:3101/legendas.mkv');
+    await host.page.getByRole('button', { name: 'Adicionar à fila' }).click();
+    await expect(host.page.getByText('por Ana')).toBeVisible();
+    await expect(guest.page.getByRole('button', { name: 'Remover vídeo da sala' })).toHaveCount(0);
+    await startSharing(host.page);
+    await watch(guest.page);
+    await reveal(guest.page);
+    await guest.page.getByRole('button', { name: 'Voltar ao vídeo' }).click();
+    await expect(canvas(guest.page)).toBeHidden();
+    await reveal(host.page);
+    await host.page.getByRole('button', { name: 'Remover vídeo da sala' }).click();
+    await expect(host.page.locator('#video-player-root')).toHaveCount(0);
+    await expect(guest.page.locator('#video-player-root')).toHaveCount(0);
+    await expect(canvas(guest.page)).toBeVisible();
+    await expect.poll(async () => (await log(guest.page)).view).toContain('resume');
+    await expect(guest.page.getByRole('button', { name: 'Voltar ao vídeo' })).toHaveCount(0);
+    await expect(host.page.getByText('por Ana')).toBeVisible();
+    await reveal(host.page);
+    await stopBtn(host.page).click();
+    await expect(host.page.getByRole('button', { name: 'Escolher vídeo' })).toBeVisible();
+    await expect(guest.page.locator('#room-member-grid')).toBeVisible();
   });
 
   test('o Host recarrega a página: a transmissão órfã é encerrada para todos', async ({ browser }) => {

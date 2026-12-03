@@ -336,6 +336,27 @@ describe('Host autoritativo', () => {
     expect(stateOf('SALA1').media).toMatchObject({ title: 'B', generation: 2 });
     expect(stateOf('SALA1').playback).toMatchObject({ playing: false, position: 0 });
   });
+
+  it('só o Host remove a geração atual e o próximo vídeo recebe uma geração nova', () => {
+    const host = connect('SALA1', 'u1');
+    const guest = connect('SALA1', 'u2');
+    const media = { url: 'https://cdn.test/ep.mkv', title: 'Episódio', duration: 100 };
+    send(host, { type: 'media:set', media, initialPosition: 25 });
+    send(guest, { type: 'media:clear', generation: 1 });
+    send(host, { type: 'media:clear', generation: 0 });
+    expect(stateOf('SALA1').media?.generation).toBe(1);
+
+    send(host, { type: 'media:clear', generation: 1 });
+    expect(guest.last('room:state').state).toMatchObject({
+      media: null,
+      playback: { playing: false, position: 0, rate: 1 },
+    });
+    expect(stateOf('SALA1').members).toHaveLength(2);
+
+    send(host, { type: 'media:set', media });
+    send(host, { type: 'media:clear', generation: 1 });
+    expect(stateOf('SALA1').media?.generation).toBe(2);
+  });
 });
 
 describe('passar o Host', () => {

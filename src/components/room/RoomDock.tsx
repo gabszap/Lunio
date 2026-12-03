@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronUp, Clock, Compass, Link2, LogOut, Share2, Terminal, Users } from 'lucide-react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
+import { Check, ChevronUp, Clock, Compass, Link2, LogOut, Share2, Terminal, Users, VideoOff } from 'lucide-react';
 import { formatTime } from '../../lib/chapters';
 import { t } from '../../lib/i18n';
 import { copyText } from '../../lib/recent';
 import { syncManager } from '../../lib/sync';
-import { ScreenShareControl } from '../player/ScreenShare';
+import { LiveControlsVisible, ScreenShareControl } from '../player/ScreenShare';
 import { cx, useDismiss } from '../ui';
 
 export interface RoomDockProps {
@@ -15,6 +15,7 @@ export interface RoomDockProps {
   /** Em tela cheia a dock fica recolhida fora da tela e sobe suavemente ao passar o mouse na borda inferior. */
   isFullscreen?: boolean;
   onOpenMediaPicker: () => void;
+  canRemoveVideo: boolean;
   onOpenRoomLobby: () => void;
   onLeaveRoom: () => void;
   onOpenLogs: () => void;
@@ -32,6 +33,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   roomCode,
   isFullscreen = false,
   onOpenMediaPicker,
+  canRemoveVideo,
   onOpenRoomLobby,
   onLeaveRoom,
   onOpenLogs,
@@ -42,6 +44,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   const [shareAt, setShareAt] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
   const [hovered, setHovered] = useState(false);
+  const liveControlsVisible = useContext(LiveControlsVisible);
 
   const shareRef = useRef<HTMLDivElement>(null);
   const copiedTimerRef = useRef<number | null>(null);
@@ -73,10 +76,18 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   const pill = (
     <div
       id="room-dock"
+      data-live-controls-hidden={!isFullscreen && !liveControlsVisible && !hovered && !anyMenuOpen}
+      onPointerEnter={(event) => {
+        if (!isFullscreen && event.pointerType !== 'touch') setHovered(true);
+      }}
+      onPointerLeave={() => {
+        if (!isFullscreen) setHovered(false);
+      }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       className={cx(
         'inline-flex items-center gap-1.5 p-1.5 rounded-[14px] bg-lu-bg2/94 backdrop-blur-md border border-lu-border-strong shadow-[0_12px_32px_rgba(0,0,0,0.45)] max-w-full',
+        !isFullscreen && 'lu-live-controls',
         isFullscreen && 'transition-all duration-200',
         isFullscreen && (revealDock ? 'translate-y-0 opacity-100 pointer-events-auto' : 'translate-y-[calc(100%+20px)] opacity-0 pointer-events-none')
       )}
@@ -94,6 +105,20 @@ export const RoomDock: React.FC<RoomDockProps> = ({
         <Compass size={16} />
         <span className="hidden sm:inline">{t('Catálogo')}</span>
       </button>
+
+      {canRemoveVideo && (
+        <button
+          type="button"
+          aria-label={t('Remover vídeo da sala')}
+          title={t('Remover vídeo da sala')}
+          onClick={() => {
+            if (window.confirm(t('Remover o vídeo atual da sala?'))) syncManager.emitMediaClear();
+          }}
+          className={cx(dockBtnBase, 'bg-white/6 text-lu-muted hover:bg-white/10 hover:text-lu-text')}
+        >
+          <VideoOff size={16} />
+        </button>
+      )}
 
       <ScreenShareControl open={screenOpen} onOpenChange={onScreenOpenChange} variant="dock" />
 

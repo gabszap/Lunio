@@ -330,10 +330,14 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const returnToVideo = useCallback(() => viewerRef.current?.returnToVideo(), []);
 
   // Sala só com a transmissão (nenhum vídeo): a transmissão É o vídeo, então quem entra já a abre, sem clicar.
-  // Uma vez por transmissão: quem voltar ao vídeo (ou fechar) não é puxado de volta.
+  // Tenta uma vez por transmissão enquanto não houver vídeo na sala.
   useEffect(() => {
-    if (!capabilities.viewer || isBroadcaster || !screen?.live || hasRoomMedia) return;
-    if (viewerStatus !== 'idle' && viewerStatus !== 'ended') return;
+    if (hasRoomMedia) {
+      autoWatchedFor.current = null;
+      return;
+    }
+    if (!capabilities.viewer || isBroadcaster || !screen?.live) return;
+    if (viewerStatus !== 'idle' && viewerStatus !== 'ended' && viewerStatus !== 'paused') return;
     if (autoWatchedFor.current === screen.sessionId) return;
     autoWatchedFor.current = screen.sessionId;
     watch();

@@ -591,8 +591,11 @@ class SyncManager implements ScreenSignals {
           );
         }
 
-        // Se a sala já possui uma mídia e este usuário não é o Host, carrega a mídia no espectador!
-        if (msg.state.media && !this.isRoomHost()) {
+        if (prevMedia && !msg.state.media) {
+          for (const listener of this.mediaListeners) {
+            listener(null, prevMedia.generation, msg.state.hostId, 'Host');
+          }
+        } else if (msg.state.media && !this.isRoomHost()) {
           const isNewMedia = !prevMedia || prevMedia.url !== msg.state.media.url || prevMedia.generation !== msg.state.media.generation;
           if (isNewMedia) {
             logger.info(`[Sala] Vídeo da sala: "${msg.state.media.title}"`);
@@ -873,6 +876,11 @@ class SyncManager implements ScreenSignals {
       currentTime,
       generation,
     });
+  }
+
+  public emitMediaClear() {
+    const media = this.roomState?.media;
+    if (media && this.isRoomHost()) this.send({ type: 'media:clear', generation: media.generation });
   }
 
   public emitTransferHost(newHostId: string) {

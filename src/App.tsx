@@ -342,7 +342,13 @@ export default function App() {
     });
 
     const unsubMedia = syncManager.subscribeMedia((media, _generation, _triggeredBy, username) => {
-      if (media && !syncManager.isRoomHost()) {
+      if (!media) {
+        currentUrlRef.current = '';
+        setCurrentPayload(EMPTY_PAYLOAD);
+        setAutoPlayNext(false);
+        updateSeriesContext(null);
+        startPlayback(null);
+      } else if (!syncManager.isRoomHost()) {
         startPlayback(null);
         setCurrentPayload({
           url: media.url,
@@ -582,8 +588,10 @@ export default function App() {
   const addSubtitle = (track: SubtitleTrack) => {
     if (subtitleModal === 'pending') {
       setPendingSubtitles((prev) => [...prev, track]);
-    } else {
-      setCurrentPayload((prev) => ({ ...prev, subtitles: [...(prev.subtitles || []), track] }));
+    } else if (subtitleModal === 'current') {
+      setCurrentPayload((prev) => prev.url && prev.url === currentPayload.url
+        ? { ...prev, subtitles: [...(prev.subtitles || []), track] }
+        : prev);
     }
   };
 

@@ -11,6 +11,8 @@ import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, type PlaylistItem, type RoomSta
 import type { SourceCommit } from '../home/types';
 import { PlayerConsole } from '../PlayerConsole';
 import { useScreenShare } from '../player/ScreenShareContext';
+import { LiveControlsVisible } from '../player/ScreenShare';
+import { useControlsVisibility } from '../player/useControlsVisibility';
 import { GhostButton, Modal, ModalHeader, PrimaryButton } from '../ui';
 import { RoomHeader } from './RoomHeader';
 import { MemberStrip } from './MemberStrip';
@@ -108,6 +110,10 @@ export const RoomShell: React.FC<RoomShellProps> = ({
   const screenLive =
     screenShare.host.status === 'live' || screenShare.host.status === 'starting' || screenShare.covering;
   const showMediaStage = hasSource || screenLive;
+  const { controlsVisible, resetControlsTimer } = useControlsVisibility(!screenLive);
+  useEffect(() => {
+    if (screenLive) resetControlsTimer();
+  }, [screenLive, resetControlsTimer]);
 
   useRoomPreviewPublisher({
     connected: room.connected,
@@ -175,6 +181,7 @@ export const RoomShell: React.FC<RoomShellProps> = ({
     environment,
     roomCode: room.code,
     onOpenMediaPicker: openMediaPicker,
+    canRemoveVideo: Boolean(room.connected && room.isHost && roomState?.media),
     onOpenRoomLobby,
     onLeaveRoom: onHome,
     onOpenLogs: () => setLogsOpen(true),
@@ -216,47 +223,54 @@ export const RoomShell: React.FC<RoomShellProps> = ({
 
       <div className="flex-1 min-h-0 flex gap-3">
         {/* Coluna esquerda: Palco (Telas 2/4 ou Tela 3 16:9) + MemberStrip (Tela 3) + RoomDock */}
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-2.5">
-          <div className="room-stage-container flex-1 min-h-0 relative z-0 flex items-center justify-center">
-            {renderPlayer({
-              roomState,
-              onSelectMember: handleSelectMember,
-              fullscreenDock: <RoomDock {...dockProps} isFullscreen />,
-              fullscreenSidebar: <RoomSidebar {...sidebarProps} isFullscreen />,
-              openMediaPicker,
-            })}
-          </div>
-
-          {!showMediaStage && room.isHost && (
-            <div className="flex-none rounded-[14px] bg-lu-bg2/90 border border-lu-border px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
-              <span className="text-[13.5px] text-lu-muted">{t('Nenhum vídeo tocando ainda')}</span>
-              <div className="flex items-center gap-2 flex-wrap">
-                <PrimaryButton onClick={openMediaPicker} className="!h-9 !px-3.5 text-[13px]">
-                  <Compass size={16} aria-hidden="true" />
-                  <span>{t('Escolher vídeo')}</span>
-                </PrimaryButton>
-                {screenShare.canBroadcast && (
-                  <GhostButton onClick={() => setScreenMenuOpen(true)} className="!h-9 !px-3.5 text-[13px]">
-                    <MonitorUp size={16} aria-hidden="true" />
-                    <span>{t('Compartilhar tela')}</span>
-                  </GhostButton>
-                )}
-              </div>
+        <div
+          className="flex-1 min-w-0 min-h-0 flex flex-col gap-2.5"
+          onPointerMove={screenLive ? resetControlsTimer : undefined}
+          onPointerDown={screenLive ? resetControlsTimer : undefined}
+          onFocus={screenLive ? resetControlsTimer : undefined}
+        >
+          <LiveControlsVisible.Provider value={!screenLive || controlsVisible}>
+            <div className="room-stage-container flex-1 min-h-0 relative z-0 flex items-center justify-center">
+              {renderPlayer({
+                roomState,
+                onSelectMember: handleSelectMember,
+                fullscreenDock: <RoomDock {...dockProps} isFullscreen />,
+                fullscreenSidebar: <RoomSidebar {...sidebarProps} isFullscreen />,
+                openMediaPicker,
+              })}
             </div>
-          )}
 
-          {showMediaStage && room.connected && (
-            <MemberStrip
-              members={roomState?.members ?? []}
-              currentUserId={currentUser.id}
-              roomState={roomState}
-              onSelectMember={handleSelectMember}
-              collapsed={membersCollapsed}
-              onToggleCollapse={() => setMembersCollapsed((v) => !v)}
-            />
-          )}
+            {!showMediaStage && room.isHost && (
+              <div className="flex-none rounded-[14px] bg-lu-bg2/90 border border-lu-border px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+                <span className="text-[13.5px] text-lu-muted">{t('Nenhum vídeo tocando ainda')}</span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <PrimaryButton onClick={openMediaPicker} className="!h-9 !px-3.5 text-[13px]">
+                    <Compass size={16} aria-hidden="true" />
+                    <span>{t('Escolher vídeo')}</span>
+                  </PrimaryButton>
+                  {screenShare.canBroadcast && (
+                    <GhostButton onClick={() => setScreenMenuOpen(true)} className="!h-9 !px-3.5 text-[13px]">
+                      <MonitorUp size={16} aria-hidden="true" />
+                      <span>{t('Compartilhar tela')}</span>
+                    </GhostButton>
+                  )}
+                </div>
+              </div>
+            )}
 
-          <RoomDock {...dockProps} />
+            {showMediaStage && room.connected && (
+              <MemberStrip
+                members={roomState?.members ?? []}
+                currentUserId={currentUser.id}
+                roomState={roomState}
+                onSelectMember={handleSelectMember}
+                collapsed={membersCollapsed}
+                onToggleCollapse={() => setMembersCollapsed((v) => !v)}
+              />
+            )}
+
+            <RoomDock {...dockProps} />
+          </LiveControlsVisible.Provider>
         </div>
 
         {/* Coluna direita: Barra lateral acoplada (Pedidos · Fila · Chat · Membros) */}

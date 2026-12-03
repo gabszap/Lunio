@@ -505,3 +505,23 @@ html.is-fullscreen .player-menu-panel {
 .screen-covering .vds-captions {
   visibility: hidden !important;
 }
+
+.lu-live-controls {
+  transition: opacity 240ms ease, transform 240ms ease;
+}
+
+.lu-live-controls[data-live-controls-hidden="true"]:not(:has(:focus-visible, [aria-expanded="true"])) {
+  opacity: 0;
+  transform: translateY(24px);
+  pointer-events: none;
+}
+
+html.is-fullscreen .lu-live-stage-bar {
+  bottom: 4.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lu-live-controls {
+    transition: none;
+  }
+}
