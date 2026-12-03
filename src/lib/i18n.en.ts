@@ -512,6 +512,7 @@ export const EN: Record<string, string> = {
   "Assistindo ({n}): {names}": "Watching ({n}): {names}",
   "{fps} fps · {mbps} Mbps": "{fps} fps · {mbps} Mbps",
   "Ver a prévia": "Show preview",
+  "Último usado": "Last used",
   "Prévia oculta": "Preview hidden",
   "Quem assiste continua vendo a sua tela.": "Viewers can still see your screen.",
   "Remover vídeo da sala": "Remove video from room",

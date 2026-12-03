@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VideoAddon } from '../../lib/addons';
 import { fetchStreams, sortStreams, type SourceResult, type StreamOption, type StreamTarget } from '../../lib/streams';
 import { detectBrowserSupport } from '../../lib/streamPlayability';
+import { findLastUsedRelease, LAST_RELEASE_CHANGE, LAST_RELEASE_KEY } from '../../lib/lastUsedRelease';
 
 export interface StreamsState {
   status: 'idle' | 'loading' | 'done';
@@ -30,9 +31,10 @@ export function targetKeyOf(target: StreamTarget | null): string {
 }
 
 /** Pede os streams ao trocar de alvo; o resultado de um alvo anterior nunca chega ao estado. */
-export function useStreams(addons: VideoAddon[], target: StreamTarget | null): { state: StreamsState; retry: () => void } {
+export function useStreams(addons: VideoAddon[], target: StreamTarget | null) {
   const [state, setState] = useState<StreamsState>(IDLE);
   const [attempt, setAttempt] = useState(0);
+  const [lastUsed, setLastUsed] = useState<{ targetKey: string; optionKey: string } | null>(null);
   const addonsRef = useRef(addons);
   addonsRef.current = addons;
   const targetRef = useRef(target);
@@ -73,6 +75,33 @@ export function useStreams(addons: VideoAddon[], target: StreamTarget | null): {
     return () => ctrl.abort();
   }, [addonsKey, targetKey, attempt]);
 
+  useEffect(() => {
+    const current = targetRef.current;
+    if (!current || state.options.length === 0) return;
+    let lookup = 0;
+    const refresh = () => {
+      const request = ++lookup;
+      void findLastUsedRelease(current, state.options).then((optionKey) => {
+        if (request === lookup) setLastUsed(optionKey === null ? null : { targetKey, optionKey });
+      });
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === LAST_RELEASE_KEY || event.key === null) refresh();
+    };
+    refresh();
+    window.addEventListener(LAST_RELEASE_CHANGE, refresh);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      lookup++;
+      window.removeEventListener(LAST_RELEASE_CHANGE, refresh);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [state.options, targetKey]);
+
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  return { state, retry };
+  const lastUsedKey = lastUsed?.targetKey === targetKey ? lastUsed.optionKey : null;
+  const index = state.options.findIndex((option) => option.key === lastUsedKey);
+  if (index <= 0) return { state, retry, lastUsedKey };
+  const options = [state.options[index], ...state.options.slice(0, index), ...state.options.slice(index + 1)];
+  return { state: { ...state, options }, retry, lastUsedKey };
 }

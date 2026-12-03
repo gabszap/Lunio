@@ -73,6 +73,14 @@ test.describe('Continuar assistindo', () => {
   test('guarda título, episódio e posição (sem o link), aparece no catálogo e o vídeo reabre onde parou', async ({ browser }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await setup(page);
+    let token = 'original';
+    await page.route(`http://127.0.0.1:${ADDON_PORT}/stream/series/**`, (route) => route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { streams: [
+        { name: 'Outra fonte', title: 'Outro.1080p.H264.mkv', url: `${FIXTURE_URL}?variant=2` },
+        { name: 'Teste', title: 'Filme.1080p.H264.mkv', url: `${FIXTURE_URL}?token=${token}`, behaviorHints: { filename: 'Filme.1080p.H264.mkv' } },
+      ] },
+    }));
     await playEpisodeOne(page);
     await seekAndPlay(page, 40);
     await expect.poll(async () => (await stored(page))[0]?.position ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(35);
@@ -80,6 +88,9 @@ test.describe('Continuar assistindo', () => {
     const entry = (await stored(page))[0];
     expect(entry).toMatchObject({ type: 'series', id: 'tt2', name: 'Série Dois', videoId: 'tt2:1:1', season: 1, episode: 1 });
     expect(JSON.stringify(entry)).not.toContain('127.0.0.1:3101'); // nunca o link do stream
+    const lastRelease = await page.evaluate(() => localStorage.getItem('lunio_last_releases') || '');
+    expect(lastRelease).not.toContain('127.0.0.1:3101');
+    expect(lastRelease).not.toContain('original');
 
     await page.goto('/catalog');
     const row = page.getByRole('region', { name: 'Continuar assistindo' });
@@ -88,15 +99,22 @@ test.describe('Continuar assistindo', () => {
     await expect(row.getByText('S01E01')).toBeVisible();
     await expect(row.getByRole('progressbar')).toBeVisible();
 
-    // Clicar abre a página do episódio; escolher o stream de novo abre o vídeo no ponto em que parou
+    // A volta ao episódio destaca o release, mesmo com o link renovado pelo addon.
+    token = 'renovado';
     await row.getByText('Série Dois').click();
     await expect.poll(() => new URL(page.url()).pathname).toBe('/detail/series/tt2/tt2%3A1%3A1');
     await expect(page.getByText(/Retoma em \d{2}:\d{2}/)).toBeVisible(); // avisa antes de escolher o stream
-    await page.getByRole('button', { name: /Filme\.1080p\.H264\.mkv/ }).click();
+    const firstRelease = page.getByRole('list', { name: 'Onde assistir' }).getByRole('button').first();
+    await expect(firstRelease).toContainText('Último usado');
+    await expect(firstRelease).toContainText('Filme.1080p.H264.mkv');
+    await firstRelease.click();
     await submitName(page, 'Ana');
     await expect(page).toHaveURL(/\/room\/[A-Z0-9]+|\?room=[A-Z0-9]+/);
     await waitReady(page);
     await expect.poll(async () => (await state(page)).t, { timeout: 30_000 }).toBeGreaterThanOrEqual(35);
+    await page.goto('/detail/series/tt2/tt2%3A1%3A2');
+    await expect(page.getByRole('list', { name: 'Onde assistir' }).getByRole('button').first()).toContainText('Outro.1080p.H264.mkv');
+    await expect(page.getByText('Último usado', { exact: true })).toHaveCount(0);
     await page.close();
   });
 
