@@ -5,6 +5,7 @@ import { qualityCost } from '../../lib/screen/quality';
 import { getLang, t } from '../../lib/i18n';
 import { Dot, GhostButton, Hint, IconButton, MenuItem, MenuPanel, Modal, ModalHeader, PrimaryButton, Spinner, cx, useDismiss } from '../ui';
 import { useScreenShare, type ScreenShareValue } from './ScreenShareContext';
+import { useControlsVisibility } from './useControlsVisibility';
 
 const floatingCard = 'bg-lu-surface/90 backdrop-blur-md border border-lu-border shadow-[0_16px_40px_rgba(0,0,0,0.45)]';
 
@@ -255,11 +256,11 @@ const ViewersChip: React.FC<{ viewers: Array<{ id: string; username: string }> }
 };
 
 /** Barra do Host enquanto transmite: parar, trocar a tela, qualidade, números, quem assiste, prévia e tela cheia. */
-const HostBar: React.FC<{ s: ScreenShareValue; lift: boolean }> = ({ s, lift }) => {
+const HostBar: React.FC<{ s: ScreenShareValue }> = ({ s }) => {
   const { stats } = s.host;
   const quality = s.screen?.quality ?? s.lastQuality;
   return (
-    <div className={cx(barBase, glass, lift ? 'bottom-28' : 'bottom-6')}>
+    <div className={cx(barBase, glass, 'bottom-6')}>
       <button type="button" onClick={s.stopBroadcast} className={cx(barBtn, 'gap-2 px-4 bg-lu-error/20 text-red-200 hover:!bg-lu-error/35 border border-lu-error/40')}>
         <MonitorOff size={17} />
         <span>{t('Parar de compartilhar')}</span>
@@ -294,12 +295,27 @@ const PreviewToggle: React.FC<{ s: ScreenShareValue }> = ({ s }) => (
 );
 
 /** Barra de quem assiste: volume da transmissão, qualidade e números, tela cheia e "Voltar ao vídeo" (se a sala tem vídeo). */
-const ViewerBar: React.FC<{ s: ScreenShareValue; lift: boolean }> = ({ s, lift }) => {
+const ViewerBar: React.FC<{
+  s: ScreenShareValue;
+  visible: boolean;
+  onHoverChange: (hovered: boolean) => void;
+}> = ({ s, visible, onHoverChange }) => {
   const effective = s.muted ? 0 : s.volume;
   const Icon = effective === 0 ? VolumeX : effective < 0.5 ? Volume1 : Volume2;
   const percent = Math.round(effective * 100);
   return (
-    <div className={cx(barBase, glass, lift ? 'bottom-28' : 'bottom-6')}>
+    <div
+      className={cx(
+        barBase,
+        glass,
+        'bottom-6 transition-opacity duration-200',
+        !visible && 'opacity-0 pointer-events-none has-focus-visible:opacity-100 has-focus-visible:pointer-events-auto'
+      )}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== 'touch') onHoverChange(true);
+      }}
+      onPointerLeave={() => onHoverChange(false)}
+    >
       {/* Volume: o botão muta; ao passar o mouse (ou focar) abre o controle vertical com a porcentagem */}
       <div className="relative group/vol flex-none">
         <button type="button" aria-label={s.muted ? t('Ativar o som da transmissão') : t('Silenciar a transmissão')} onClick={s.toggleMuted} className={cx(barBtn, 'w-10')}>
@@ -337,23 +353,46 @@ const ViewerBar: React.FC<{ s: ScreenShareValue; lift: boolean }> = ({ s, lift }
   );
 };
 
-/**
- * Palco da transmissão, por cima do vídeo da sala (ou da tela "Nenhum vídeo"): a imagem (o canvas de quem assiste, a
- * prévia do Host), a barra de controles embaixo, o cartão "Assistir transmissão" e os avisos de conexão, erro e fim. O
- * vídeo da sala continua por baixo, mudo e sincronizado. `lift`: a sala tem a barra do player embaixo, então a nossa sobe.
- */
-export const ScreenStage: React.FC<{ lift?: boolean }> = ({ lift = false }) => {
+/** Palco da transmissão, com a imagem, os controles da live e os avisos para quem ainda está no vídeo. */
+export const ScreenStage: React.FC<{ onFullscreenToggle: () => void }> = ({ onFullscreenToggle }) => {
   const s = useScreenShare();
   const { status, error } = s.viewer;
   const hostLive = s.host.status === 'live';
+  const hostStarting = s.host.status === 'starting';
+  const showPreview = hostLive && s.host.preview && s.host.showPreview;
+  const { controlsVisible, resetControlsTimer, handleMenuOpenChange } = useControlsVisibility(false);
+
+  useEffect(() => {
+    if (s.covering) handleMenuOpenChange(false);
+  }, [s.covering, handleMenuOpenChange]);
+
   const available = s.canWatch && !s.isBroadcaster && Boolean(s.screen?.live);
   const errorText = s.host.error ?? (status === 'error' ? error : null);
 
   return (
     <>
-      <canvas ref={s.attachCanvas} aria-hidden="true" className={cx('absolute inset-0 z-[5] w-full h-full bg-black object-contain', !s.covering && 'hidden')} />
+      <div
+        className="contents"
+        onPointerMove={resetControlsTimer}
+        onPointerDown={resetControlsTimer}
+        onFocus={resetControlsTimer}
+      >
+        <canvas
+          ref={s.attachCanvas}
+          aria-hidden="true"
+          onDoubleClick={onFullscreenToggle}
+          className={cx('absolute inset-0 z-[5] w-full h-full bg-black object-contain', !s.covering && 'hidden')}
+        />
+        {s.covering && <ViewerBar s={s} visible={controlsVisible} onHoverChange={handleMenuOpenChange} />}
+      </div>
 
-      {hostLive && s.host.preview && s.host.showPreview && <HostPreviewBackdrop stream={s.host.preview} />}
+      {showPreview && <HostPreviewBackdrop stream={s.host.preview} />}
+      {(hostStarting || (hostLive && !showPreview)) && (
+        <div className="absolute inset-0 z-[5] flex items-center justify-center gap-3 bg-black text-[14px]" role="status">
+          {hostStarting ? <Spinner size={20} /> : <Dot tone="error" pulse />}
+          <span>{hostStarting ? t('Conectando à transmissão…') : t('Transmitindo')}</span>
+        </div>
+      )}
 
       {s.covering && status === 'connecting' && (
         <div className="absolute inset-0 z-[6] flex items-center justify-center gap-3 text-[14px] pointer-events-none" role="status">
@@ -362,15 +401,8 @@ export const ScreenStage: React.FC<{ lift?: boolean }> = ({ lift = false }) => {
         </div>
       )}
 
-      {s.host.status === 'starting' && (
-        <div className={cx(barBase, glass, 'bottom-6 px-4 py-2.5 text-[13px] gap-3')} role="status">
-          <Spinner size={16} />
-          <span>{t('Conectando à transmissão…')}</span>
-        </div>
-      )}
-      {hostLive && <HostBar s={s} lift={lift} />}
+      {hostLive && <HostBar s={s} />}
       {hostLive && s.host.preview && <PreviewToggle s={s} />}
-      {s.covering && <ViewerBar s={s} lift={lift} />}
 
       {available && !s.covering && status !== 'error' && (
         <div className={cx('absolute top-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-4 rounded-[16px] px-4 py-3 max-w-[calc(100%-32px)]', floatingCard)}>

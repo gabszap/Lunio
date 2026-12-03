@@ -1,5 +1,5 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
-import { createEmptyRoom, createRoom, joinRoom, newUser, openParticipants, submitName, testClientHeaders, video, waitReady } from './helpers';
+import { createEmptyRoom, createRoom, joinRoom, newUser, openParticipants, state, submitName, testClientHeaders, togglePlay, video, waitReady } from './helpers';
 
 /**
  * Transmissão de tela, de ponta a ponta com o motor FALSO: servidor, WebSocket, token, chaves, interface e ciclo de
@@ -172,6 +172,8 @@ test.describe('transmissão de tela (motor falso)', () => {
     await joinRoom(guest.page, code, 'Bia');
     await waitReady(host.page);
     await waitReady(guest.page);
+    await togglePlay(host.page);
+    await expect.poll(async () => (await state(guest.page)).paused).toBe(false);
 
     await reveal(host.page);
     await expect(shareBtn(host.page)).toBeVisible();
@@ -184,10 +186,21 @@ test.describe('transmissão de tela (motor falso)', () => {
     expect(pubLog.pub[0]).toEqual({ type: 'start', quality: '720p60', epoch: 1, hasUrl: true });
     await expect.poll(() => live(host.page), { intervals: [1500] }).toBe(base + 1);
 
-    // o espectador vê o cartão, assiste e recebe a chave
+    await expect(video(host.page)).toBeHidden();
+    await expect(host.page.locator('#player-bottom-controls-bar')).toBeHidden();
+
+    // o espectador continua no vídeo até escolher assistir à transmissão
+    await expect(video(guest.page)).toBeVisible();
     await expect(guest.page.getByText('O Host está transmitindo a tela')).toBeVisible();
     await watch(guest.page);
     expect((await log(guest.page)).keys).toEqual([1]);
+    await expect(video(guest.page)).toBeHidden();
+    await expect(guest.page.locator('#player-bottom-controls-bar')).toBeHidden();
+
+    // O vídeo segue tocando em segundo plano, inclusive ao usar uma tecla que só controla o vídeo.
+    const position = (await state(guest.page)).t;
+    await host.page.keyboard.press('k');
+    await expect.poll(async () => (await state(guest.page)).t).toBeGreaterThan(position + 1);
 
     // o Host vê os números e quem está assistindo; quem assiste tem volume e "Voltar ao vídeo" na mesma barra
     await expect(host.page.getByLabel(/Assistindo \(1\): Bia/)).toBeVisible();
@@ -205,6 +218,7 @@ test.describe('transmissão de tela (motor falso)', () => {
     await expect(backdrop(host.page)).toBeVisible();
     await host.page.getByRole('button', { name: 'Esconder a prévia' }).click();
     await expect(backdrop(host.page)).toHaveCount(0);
+    await expect(video(host.page)).toBeHidden();
     await host.page.getByRole('button', { name: 'Ver a prévia' }).click();
     await expect(backdrop(host.page)).toBeVisible();
 
@@ -212,6 +226,7 @@ test.describe('transmissão de tela (motor falso)', () => {
     await host.page.getByRole('button', { name: 'Qualidade da transmissão' }).click();
     await host.page.getByRole('menuitemradio', { name: /720p 30 fps/ }).click();
     await expect.poll(async () => (await log(host.page)).pub.filter((e) => e.type === 'quality').map((e) => e.quality)).toEqual(['720p30']);
+    await reveal(guest.page);
     await expect(guest.page.getByText('720p30', { exact: true })).toBeVisible();
     await host.page.getByRole('button', { name: 'Trocar a tela' }).click();
     await expect.poll(async () => (await log(host.page)).pub.map((e) => e.type)).toContain('switch');
@@ -220,8 +235,11 @@ test.describe('transmissão de tela (motor falso)', () => {
     await expect(guest.page.getByText(/Vídeo pausado por/)).toHaveCount(0);
 
     // voltar ao vídeo e assistir de novo (sem novo espectador: retoma)
+    await reveal(guest.page);
     await guest.page.getByRole('button', { name: 'Voltar ao vídeo' }).click();
     await expect(canvas(guest.page)).toBeHidden();
+    await expect(video(guest.page)).toBeVisible();
+    await expect(guest.page.locator('#player-bottom-controls-bar')).toBeVisible();
     await expect(host.page.getByLabel('Ninguém assistindo ainda')).toBeVisible();
     expect(await video(guest.page).evaluate((v: HTMLVideoElement) => v.muted)).toBe(false);
     await guest.page.getByRole('button', { name: 'Assistir transmissão' }).click();
@@ -311,6 +329,19 @@ test.describe('transmissão de tela (motor falso)', () => {
     await expect(guest.page.getByRole('button', { name: 'Assistir transmissão' })).toHaveCount(0);
     // sem vídeo na sala não há "Voltar ao vídeo"
     await expect(guest.page.getByRole('button', { name: 'Voltar ao vídeo' })).toHaveCount(0);
+
+    const controls = guest.page.getByText('1080p30', { exact: true }).locator('..');
+    await expect(controls).toHaveCSS('opacity', '1');
+    await expect(controls).toHaveCSS('opacity', '0');
+    await expect(controls).toHaveCSS('pointer-events', 'none');
+    await expect(canvas(guest.page)).toBeVisible();
+
+    await reveal(guest.page);
+    await expect(controls).toHaveCSS('opacity', '1');
+    await expect(controls).toHaveCSS('opacity', '0');
+
+    await canvas(guest.page).dispatchEvent('pointerdown', { pointerType: 'touch' });
+    await expect(controls).toHaveCSS('opacity', '1');
     await closeAll(host.context, guest.context);
   });
 
