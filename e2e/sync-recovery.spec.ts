@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { createRoom, joinRoom, newUser, state, togglePlay, video, waitReady } from './helpers';
 import type { ClientMessage } from '../src/types/sync';
@@ -28,9 +29,17 @@ async function disconnectRoom({ context, page }: { context: BrowserContext; page
   await expect.poll(() => page.evaluate(() => window.testRoomSocket?.readyState === WebSocket.CLOSED)).toBe(true);
 }
 
-test('quem entra ou reconecta aplica pausa, posição e velocidade da sala', async ({ browser }) => {
+function setRoomTabHidden(page: Page, hidden: boolean) {
+  return page.evaluate((hidden) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+}
+
+test('espectador que volta à guia reconecta à sala trancada e aplica a posição atual', async ({ browser }) => {
   const host = await newUser(browser);
   const guest = await newUser(browser);
+  await guest.page.setViewportSize({ width: 400, height: 844 });
   await trackRoomSocket(host.page);
   await trackRoomSocket(guest.page);
   try {
@@ -45,10 +54,14 @@ test('quem entra ou reconecta aplica pausa, posição e velocidade da sala', asy
     expect((await state(guest.page)).paused).toBe(true);
     expect(await video(guest.page).evaluate((el: HTMLVideoElement) => el.playbackRate)).toBe(1.5);
 
+    await hostCommand(host.page, { type: 'room:settings', locked: true });
+    await setRoomTabHidden(guest.page, true);
     await disconnectRoom(guest);
     await hostCommand(host.page, { type: 'playback:seek', position: 40 });
     await hostCommand(host.page, { type: 'playback:rate', rate: 1.25 });
+    await delay(5_000); // Interrupção mais longa que a tolerância anterior do servidor.
     await guest.context.setOffline(false);
+    await setRoomTabHidden(guest.page, false);
 
     await expect.poll(async () => (await state(guest.page)).t).toBeCloseTo(40, 0);
     expect((await state(guest.page)).paused).toBe(true);

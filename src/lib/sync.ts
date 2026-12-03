@@ -100,6 +100,18 @@ class SyncManager implements ScreenSignals {
 
   constructor() {
     this.user = this.resolveLocalUser();
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden || !this.currentRoomId) return;
+        // No celular o temporizador de reconexão pode ficar suspenso junto com a guia.
+        if (this.reconnectTimer) {
+          this.connect(this.currentRoomId);
+        } else if (this.heartbeatInterval) {
+          this.sendHeartbeat();
+        }
+      });
+    }
   }
 
   /**

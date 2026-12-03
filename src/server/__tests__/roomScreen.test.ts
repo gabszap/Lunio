@@ -312,7 +312,7 @@ describe('transmissão de tela: chave, rotação e fim automático', () => {
     send(host, { type: 'screen:live' });
     expect(rm.getScreenStats().live).toBe(1);
     rm.handleLeave(asWs(host));
-    vi.advanceTimersByTime(4000);
+    vi.advanceTimersByTime(30_000);
     expect(a.last('screen:state').screen).toBeNull();
     expect(rm.getScreenStats().live).toBe(0);
   });
@@ -322,7 +322,7 @@ describe('transmissão de tela: chave, rotação e fim automático', () => {
     send(a, { type: 'room:leave' });
     vi.advanceTimersByTime(4000); // pedido de rotação agendado (500 ms)
     rm.handleLeave(asWs(host));
-    vi.advanceTimersByTime(4000 + 30_000 + 1000);
+    vi.advanceTimersByTime(30_000);
     expect(rm.getScreen('TELA')).toBeNull();
     expect(rm.getRoomInfo('TELA').exists).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
@@ -360,23 +360,23 @@ describe('transmissão de tela: medidor de uso', () => {
   });
 });
 
-describe('transmissão de tela: Host que perde a liderança na graça de 4 s', () => {
-  it('quem assume a liderança encerra a transmissão e o Host antigo não publica mais', () => {
+describe('transmissão de tela: reconexão do Host', () => {
+  it('mantém a transmissão quando alguém entra antes de o Host reconectar', () => {
     const { host, viewers: [a] } = room(1);
     send(host, { type: 'screen:start', quality: '1080p60' });
     send(host, { type: 'screen:live' });
     a.clear();
 
-    rm.handleLeave(asWs(host)); // o Host cai (recarregou a página)
-    connect('TELA', 'late'); // alguém entra na graça e vira Host
-    expect(rm.getRoomState(rm.getOrCreateRoom('TELA')).hostId).toBe('late');
-    const back = connect('TELA', 'host'); // o Host antigo volta antes dos 4 s
+    rm.handleLeave(asWs(host));
+    vi.advanceTimersByTime(10_000);
+    const late = connect('TELA', 'late');
+    expect(late.last('room:state').state.hostId).toBe('host');
+    const back = connect('TELA', 'host');
 
-    expect(rm.getScreen('TELA')).toBeNull();
-    expect(a.last('screen:state').screen).toBeNull();
-    expect(rm.isScreenBroadcaster('TELA', 'host')).toBe(false);
-    expect(back.last('room:state').state.screen).toBeNull();
-    expect(rm.getScreenStats().live).toBe(0);
+    expect(rm.isScreenBroadcaster('TELA', 'host')).toBe(true);
+    expect(back.last('room:state').state.screen).toMatchObject({ hostId: 'host' });
+    expect(a.of('screen:state')).toHaveLength(0);
+    expect(rm.getScreenStats().live).toBe(1);
   });
 });
 

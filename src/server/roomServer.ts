@@ -101,6 +101,7 @@ interface RoomInternal {
   clients: Map<WebSocket, ClientSession>;
   chatHistory: ChatMessage[];
   cleanupTimer?: NodeJS.Timeout;
+  emptySince?: number;
   pendingLeaves: Map<string, { timer: NodeJS.Timeout; session: ClientSession }>;
   announcedJoins: Set<string>;
   bannedMembers: Map<string, BannedMember>;
@@ -144,6 +145,8 @@ export const baseUserId = (id: string) => id.replace(/_tab\d{4}$/, '');
 
 /** Quanto tempo uma sala sem ninguém continua existindo (dá tempo de recarregar a página e voltar). */
 const EMPTY_ROOM_TTL_MS = 30 * 1000;
+/** Prazo para voltar com a mesma identidade depois que o navegador perde o WebSocket. */
+const RECONNECT_GRACE_MS = 30 * 1000;
 /** O atraso de um membro só reenvia a lista de membros quando muda tanto assim, e no máximo com este intervalo. */
 const BEHIND_CHANGE_MS = 1000;
 const BEHIND_BROADCAST_GAP_MS = 2000;
@@ -921,13 +924,14 @@ export class RoomManager {
 
     // Se a sala estava sem host ou com host inválido, atribui ao novo usuário
     const hostBefore = room.hostId;
+    const hostCanReturn = room.pendingLeaves.has(room.hostId);
     const hostConnected = Array.from(room.clients.values()).some((c) => c.userId === room.hostId);
     if (room.hostId && user.id === room.hostId) {
       // O Host antigo voltou (restart do servidor): a janela de prioridade acabou
       if (room.hostGraceTimer) clearTimeout(room.hostGraceTimer);
       room.hostGraceTimer = undefined;
       room.hostGraceUntil = undefined;
-    } else if (!room.hostId || (!hostConnected && !(room.hostGraceUntil !== undefined && Date.now() < room.hostGraceUntil))) {
+    } else if (!room.hostId || (!hostConnected && !hostCanReturn && !(room.hostGraceUntil !== undefined && Date.now() < room.hostGraceUntil))) {
       this.setHost(room, user.id);
     }
     if (room.hostId !== hostBefore) this.schedulePersist(room);
@@ -1039,7 +1043,10 @@ export class RoomManager {
       if (session) {
         room.clients.delete(ws);
         this.sessions.delete(ws);
-        if (room.clients.size === 0) this.clearRoomPreview(roomId);
+        if (room.clients.size === 0) {
+          room.emptySince = Date.now();
+          this.clearRoomPreview(roomId);
+        }
         this.recheckAutoPauseAfterLeave(room);
         console.log(`[WatchParty] 🔌 Socket de "${session.username}" desconectado na sala "${roomId}". Restam ativos: ${room.clients.size}`);
 
@@ -1081,9 +1088,11 @@ export class RoomManager {
 
               this.broadcastMembersUpdate(room);
 
-              // Sala vazia: encerra após EMPTY_ROOM_TTL_MS (cancelado se alguém reentrar antes)
-              if (room.clients.size === 0 && room.pendingLeaves.size === 0) {
-                room.cleanupTimer = setTimeout(() => this.closeEmptyRoom(room), EMPTY_ROOM_TTL_MS);
+              // Conta o prazo desde a última conexão cair, incluindo o tempo para reconectar.
+              if (room.clients.size === 0 && room.pendingLeaves.size === 0 && room.emptySince !== undefined) {
+                const remaining = EMPTY_ROOM_TTL_MS - (Date.now() - room.emptySince);
+                if (remaining <= 0) this.closeEmptyRoom(room);
+                else room.cleanupTimer = setTimeout(() => this.closeEmptyRoom(room), remaining);
               }
             }
           };
@@ -1091,8 +1100,7 @@ export class RoomManager {
           if (immediate) {
             finalizeLeave();
           } else {
-            // Grace period de 4 segundos: evita spam de "saiu" e "entrou" no StrictMode, refresh de página ou HMR
-            const leaveTimer = setTimeout(finalizeLeave, 4000);
+            const leaveTimer = setTimeout(finalizeLeave, RECONNECT_GRACE_MS);
             room.pendingLeaves.set(session.userId, { timer: leaveTimer, session });
           }
         }
@@ -1452,7 +1460,7 @@ export class RoomManager {
 
     switch (msg.type) {
       case 'room:leave': {
-        this.handleLeave(ws);
+        this.handleLeave(ws, true);
         break;
       }
 
