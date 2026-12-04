@@ -195,6 +195,7 @@ test.describe('transmissão de tela (motor falso)', () => {
 
     const hostMini = strip(host.page).getByRole('button', { name: 'Focar vídeo da sala' });
     await expect(hostMini).toBeVisible();
+    await expect(strip(host.page).getByRole('button').last()).toHaveAccessibleName('Focar vídeo da sala');
     await expect(video(host.page)).toBeHidden();
     await expect(host.page.locator('#player-bottom-controls-bar')).toBeHidden();
 

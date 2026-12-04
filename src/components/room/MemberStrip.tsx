@@ -76,7 +76,6 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
         aria-label={t('Participantes')}
         className="h-[96px] flex items-stretch gap-2.5 overflow-x-auto no-scrollbar py-0.5"
       >
-      {sourceTile}
       {!collapsed && ordered.map((member) => {
         const syncMeta = memberSyncMeta(member, roomState);
         return (
@@ -124,6 +123,7 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
           </button>
         );
       })}
+      {sourceTile}
       </div>
     </div>
   );
