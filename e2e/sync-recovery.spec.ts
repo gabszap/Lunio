@@ -1,23 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
-import { createRoom, joinRoom, newUser, state, togglePlay, video, waitReady } from './helpers';
+import { createRoom, joinRoom, newUser, state, togglePlay, trackRoomSocket, video, waitReady } from './helpers';
 import type { ClientMessage } from '../src/types/sync';
-
-declare global {
-  interface Window {
-    testRoomSocket?: WebSocket;
-  }
-}
-
-function trackRoomSocket(page: Page) {
-  return page.addInitScript(() => {
-    const send = WebSocket.prototype.send;
-    WebSocket.prototype.send = function (data) {
-      if (new URL(this.url).pathname === '/api/ws') window.testRoomSocket = this;
-      return send.call(this, data);
-    };
-  });
-}
 
 function hostCommand(page: Page, message: ClientMessage) {
   return page.evaluate((message) => window.testRoomSocket!.send(JSON.stringify(message)), message);
