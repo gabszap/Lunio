@@ -105,7 +105,7 @@ describe('RoomManager — listPublicRooms e previews efêmeros em memória', () 
 
     // 3. Sala pública transmitindo tela (activity: 'screen', screenLive: true)
     const hostScreen = await joinCustom(rm, 'SCRN1', { id: 'h3', username: 'Carla' }, { name: 'Jogatina', visibility: 'public' });
-    await sendMsg(rm, hostScreen.socket, { type: 'screen:start', quality: '1080p60' });
+    await sendMsg(rm, hostScreen.socket, { type: 'screen:start', quality: '1080p60', captureId: '94ca9025-d329-422a-a15d-2d4cdf8051ec' });
     await sendMsg(rm, hostScreen.socket, { type: 'screen:live' });
 
     // 4. Sala privada com senha (NUNCA deve aparecer)
@@ -215,7 +215,7 @@ describe('RoomManager — listPublicRooms e previews efêmeros em memória', () 
     expect(rm.getRoomPreview('LIFE1')).toBeNull();
 
     // 4) screen:stop limpa preview
-    await sendMsg(rm, host.socket, { type: 'screen:start', quality: '720p30' });
+    await sendMsg(rm, host.socket, { type: 'screen:start', quality: '720p30', captureId: '94ca9025-d329-422a-a15d-2d4cdf8051ec' });
     await sendMsg(rm, host.socket, { type: 'screen:live' });
     expect(rm.setRoomPreview('LIFE1', VALID_JPEG, 'image/jpeg')).toEqual({ ok: true, version: 4 });
     await sendMsg(rm, host.socket, { type: 'screen:stop' });

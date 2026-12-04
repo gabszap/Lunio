@@ -20,6 +20,10 @@ class FakeWebSocket {
   close() {
     this.readyState = 3;
   }
+  drop() {
+    this.close();
+    this.onclose?.({ code: 1006 });
+  }
   open() {
     this.readyState = 1;
     this.onopen?.();
@@ -64,7 +68,7 @@ async function connected(screen: object | null = null) {
   const { syncManager } = await import('./sync');
   syncManager.connect('SALA');
   FakeWebSocket.last.open();
-  FakeWebSocket.last.deliver(roomState(screen));
+  FakeWebSocket.last.deliver({ ...roomState(screen), assignedUserId: 'host' });
   return { syncManager, ws: FakeWebSocket.last };
 }
 
@@ -173,7 +177,7 @@ describe('screen emitters', () => {
     syncManager.emitScreenUsage(1234);
     syncManager.emitScreenStop();
     expect(ws.sentTypes().filter((m) => String(m.type).startsWith('screen:'))).toEqual([
-      { type: 'screen:start', quality: '720p60' },
+      { type: 'screen:start', quality: '720p60', captureId: expect.stringMatching(/^[\da-f-]{36}$/i) },
       { type: 'screen:key', ...KEY(1) },
       { type: 'screen:live' },
       { type: 'screen:usage', bytes: 1234 },
@@ -193,6 +197,88 @@ describe('screen emitters', () => {
     syncManager.subscribeError((m, c) => errors.push([m, c]));
     ws.deliver({ type: 'error', message: 'cheio', code: 'screen_busy' });
     expect(errors).toEqual([['cheio', 'screen_busy']]);
+  });
+});
+
+describe('reconexão da captura local', () => {
+  const currentJoin = (ws: FakeWebSocket) => ws.sentTypes().filter((m) => m.type === 'room:join').at(-1);
+
+  function publish(syncManager: Awaited<ReturnType<typeof connected>>['syncManager'], ws: FakeWebSocket) {
+    syncManager.emitScreenStart('720p60');
+    ws.deliver({ type: 'screen:state', screen: { ...SCREEN, live: false } });
+    syncManager.emitScreenLive();
+    ws.deliver({ type: 'screen:state', screen: SCREEN });
+    return ws.sentTypes().find((m) => m.type === 'screen:start').captureId;
+  }
+
+  function reconnect() {
+    vi.advanceTimersByTime(1000);
+    const next = FakeWebSocket.last;
+    next.open();
+    return next;
+  }
+
+  it('envia o mesmo ID da captura ativa tanto na reconexão quanto numa entrada na mesma sala', async () => {
+    const { syncManager, ws } = await connected();
+    const captureId = publish(syncManager, ws);
+    expect(captureId).toEqual(expect.any(String));
+    syncManager.joinRoom('SALA');
+    expect(currentJoin(ws).resumeScreenCaptureId).toBe(captureId);
+    ws.drop();
+    expect(currentJoin(reconnect()).resumeScreenCaptureId).toBe(captureId);
+  });
+
+  it('uma nova instância não reaproveita o ID da captura anterior', async () => {
+    const { syncManager, ws } = await connected();
+    publish(syncManager, ws);
+    vi.resetModules();
+    const fresh = await connected();
+    expect(currentJoin(fresh.ws)).not.toHaveProperty('resumeScreenCaptureId');
+  });
+
+  it.each(['parar durante a queda', 'sair', 'trocar de sala', 'receber o fim do servidor'] as const)(
+    'descarta o ID ao %s',
+    async (action) => {
+      const { syncManager, ws } = await connected();
+      publish(syncManager, ws);
+      if (action === 'parar durante a queda') {
+        ws.drop();
+        syncManager.emitScreenStop();
+        expect(currentJoin(reconnect())).not.toHaveProperty('resumeScreenCaptureId');
+      } else if (action === 'sair') {
+        syncManager.leaveRoom();
+        syncManager.connect('SALA');
+        FakeWebSocket.last.open();
+        expect(currentJoin(FakeWebSocket.last)).not.toHaveProperty('resumeScreenCaptureId');
+      } else if (action === 'trocar de sala') {
+        syncManager.joinRoom('OUTRA');
+        expect(currentJoin(ws)).toMatchObject({ roomId: 'OUTRA' });
+        expect(currentJoin(ws)).not.toHaveProperty('resumeScreenCaptureId');
+        ws.deliver({ ...roomState(), state: { ...roomState().state, roomId: 'OUTRA' } });
+        syncManager.joinRoom('SALA');
+        expect(currentJoin(ws)).not.toHaveProperty('resumeScreenCaptureId');
+      } else {
+        ws.deliver({ type: 'screen:state', screen: null });
+        ws.drop();
+        expect(currentJoin(reconnect())).not.toHaveProperty('resumeScreenCaptureId');
+      }
+    },
+  );
+
+  it('não retoma uma publicação parada antes de o seletor ficar ativo', async () => {
+    const { syncManager, ws } = await connected();
+    syncManager.emitScreenStart('720p60');
+    ws.deliver({ type: 'screen:state', screen: { ...SCREEN, live: false } });
+    ws.drop();
+    const next = reconnect();
+    expect(currentJoin(next)).not.toHaveProperty('resumeScreenCaptureId');
+
+    next.deliver(roomState());
+    syncManager.emitScreenStop();
+    syncManager.emitScreenStart('720p60');
+    const firstStart = ws.sentTypes().find((m) => m.type === 'screen:start');
+    const newStart = next.sentTypes().find((m) => m.type === 'screen:start');
+    expect(newStart.captureId).not.toBe(firstStart.captureId);
   });
 });
 
