@@ -12,6 +12,7 @@ interface MemberStripProps {
   onSelectMember?: (memberId: string) => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  sourceTile?: React.ReactNode;
 }
 
 /**
@@ -25,11 +26,12 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
   onSelectMember,
   collapsed = false,
   onToggleCollapse,
+  sourceTile,
 }) => {
   const ordered = sortRoomMembers(members, currentUserId);
-  if (ordered.length === 0) return null;
+  if (ordered.length === 0 && !sourceTile) return null;
 
-  if (collapsed && onToggleCollapse) {
+  if (collapsed && onToggleCollapse && !sourceTile) {
     return (
       <div className="relative group/restore flex-none h-3 -my-1 [@media(hover:none)]:h-7 [@media(hover:none)]:my-0 flex items-center justify-center z-20">
         <span
@@ -51,6 +53,7 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
     );
   }
 
+  const toggleLabel = collapsed ? t('Mostrar participantes ({n})', { n: ordered.length }) : t('Ocultar participantes');
   return (
     <div className="relative group/strip flex-none">
       {onToggleCollapse && (
@@ -58,14 +61,14 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
           id="btn-toggle-member-strip"
           type="button"
           onClick={onToggleCollapse}
-          aria-expanded={true}
+          aria-expanded={!collapsed}
           aria-controls="room-member-strip"
-          aria-label={t('Ocultar participantes')}
-          title={t('Ocultar participantes')}
+          aria-label={toggleLabel}
+          title={toggleLabel}
           className="absolute -top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-lu-elevated/95 border border-lu-border-strong text-[11px] font-medium text-lu-muted hover:text-lu-text shadow-md opacity-0 [@media(hover:none)]:opacity-100 group-hover/strip:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 whitespace-nowrap"
         >
-          <ChevronDown size={13} aria-hidden="true" />
-          <span>{t('Ocultar participantes')}</span>
+          {collapsed ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+          <span>{toggleLabel}</span>
         </button>
       )}
       <div
@@ -73,7 +76,7 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
         aria-label={t('Participantes')}
         className="h-[96px] flex items-stretch gap-2.5 overflow-x-auto no-scrollbar py-0.5"
       >
-      {ordered.map((member) => {
+      {!collapsed && ordered.map((member) => {
         const syncMeta = memberSyncMeta(member, roomState);
         return (
           <button
@@ -120,6 +123,7 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
           </button>
         );
       })}
+      {sourceTile}
       </div>
     </div>
   );

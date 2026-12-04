@@ -126,6 +126,8 @@ interface RoomInternal {
   };
   /** Itens que o Host acabou de tirar da fila para tocar: o `media:set` que vem logo depois ainda chega com o id deles. */
   takenLinks: Array<LinkEntry & { at: number }>;
+  /** Geração do último vídeo removido, para o próximo não aceitar mensagens antigas. */
+  lastMediaGeneration?: number;
 }
 
 export interface RoomMediaRef {
@@ -151,7 +153,7 @@ const BEHIND_BROADCAST_GAP_MS = 2000;
 /** Mensagens que mudam o que o Redis guarda (Host, configurações, banidos, fila, pedidos, chat, vídeo e posição). */
 const PERSISTED_MESSAGES = new Set<string>([
   'playlist:add', 'playlist:remove', 'playlist:move', 'playlist:take', 'request:add', 'request:remove', 'request:approve', 'media:set',
-  'room:settings', 'room:transfer_host', 'room:ban', 'room:unban', 'chat:send',
+  'media:clear', 'room:settings', 'room:transfer_host', 'room:ban', 'room:unban', 'chat:send',
   'playback:play', 'playback:pause', 'playback:seek', 'playback:rate', 'playback:timeline',
 ]);
 const AUTO_PAUSE_MAX_MS = 15_000;
@@ -1182,6 +1184,7 @@ export class RoomManager {
       autoPauseOnBuffer: room.autoPauseOnBuffer,
       createdAt: room.createdAt,
       media: room.media,
+      lastMediaGeneration: room.lastMediaGeneration,
       playlist: room.playlist,
       requests: room.requests,
       chatHistory: room.chatHistory.slice(-50),
@@ -1244,6 +1247,7 @@ export class RoomManager {
         autoPauseOnBuffer: p.autoPauseOnBuffer ?? false,
         createdAt: p.createdAt ?? p.savedAt,
         media: p.media,
+        lastMediaGeneration: p.lastMediaGeneration,
         playlist: p.playlist,
         requests: p.requests ?? [],
         playback: { playing, position: p.playback.position + (playing ? (downtime / 1000) * p.playback.rate : 0), rate: p.playback.rate, updatedAt: now },
@@ -1298,6 +1302,20 @@ export class RoomManager {
     if (!room.skipVote) return;
     room.skipVote = undefined;
     this.broadcast(room, { type: 'skip:votes', skip: null });
+  }
+
+  private resetMediaPlayback(room: RoomInternal, position: number) {
+    room.playback = { playing: false, position, rate: 1, updatedAt: Date.now() };
+    for (const client of room.clients.values()) {
+      client.ready = false;
+      client.state = 'waiting';
+      client.currentTime = 0;
+      client.behindMs = undefined;
+      client.behindShownMs = undefined;
+    }
+    this.clearSkipVote(room);
+    this.clearAutoPause(room);
+    this.clearRoomPreview(room.roomId);
   }
 
   /**
@@ -1732,7 +1750,7 @@ export class RoomManager {
         const previousMedia: RoomMediaRef | undefined = currentRoom.media
           ? { url: currentRoom.media.url, fingerprint: currentRoom.media.fingerprint }
           : undefined;
-        const newGeneration = (currentRoom.media?.generation || 0) + 1;
+        const newGeneration = (currentRoom.media?.generation ?? currentRoom.lastMediaGeneration ?? 0) + 1;
         currentRoom.media = {
           generation: newGeneration,
           url: mediaUrl,
@@ -1746,23 +1764,7 @@ export class RoomManager {
           audioTracks: msg.media.audioTracks,
         };
 
-        currentRoom.playback = {
-          playing: false,
-          position: msg.initialPosition || 0,
-          rate: 1.0,
-          updatedAt: Date.now(),
-        };
-        for (const client of currentRoom.clients.values()) {
-          client.ready = false;
-          client.state = 'waiting';
-          client.currentTime = 0;
-          client.behindMs = undefined;
-          client.behindShownMs = undefined;
-        }
-
-        this.clearSkipVote(currentRoom);
-        this.clearAutoPause(currentRoom);
-        this.clearRoomPreview(currentRoom.roomId);
+        this.resetMediaPlayback(currentRoom, msg.initialPosition || 0);
         console.log(`[WatchParty] 🎬 Nova mídia definida na sala "${currentRoom.roomId}": "${msg.media.title}"`);
         if (
           previousMedia &&
@@ -1786,6 +1788,18 @@ export class RoomManager {
           type: 'room:state',
           state: this.getRoomState(currentRoom),
         });
+        break;
+      }
+
+      case 'media:clear': {
+        const media = currentRoom.media;
+        if (!isHost || !media || msg.generation !== media.generation) return;
+        currentRoom.lastMediaGeneration = media.generation;
+        currentRoom.media = null;
+        this.resetMediaPlayback(currentRoom, 0);
+        this.releaseUnusedMediaHls({ url: media.url, fingerprint: media.fingerprint });
+        pruneRoomUploads(currentRoom.roomId, this.referencedUploadIds(currentRoom.roomId));
+        this.broadcast(currentRoom, { type: 'room:state', state: this.getRoomState(currentRoom) });
         break;
       }
 

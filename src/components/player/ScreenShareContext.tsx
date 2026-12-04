@@ -13,6 +13,7 @@ import { ViewerScreenSession, type ViewerScreenStatus } from '../../lib/screen/v
 const QUALITY_KEY = 'lunio_screen_quality';
 const VOLUME_KEY = 'lunio_screen_volume';
 const ENDED_NOTICE_MS = 4000;
+type StageFocus = 'video' | 'live';
 
 /** O que o Host vê do que está saindo: fps codificados, Mbps do último segundo e o tamanho real da captura. */
 export interface HostLiveStats {
@@ -47,15 +48,17 @@ export interface ScreenShareValue {
   volume: number;
   muted: boolean;
   viewer: { status: ViewerScreenStatus; error: string | null };
-  /** O palco da transmissão cobre o vídeo da sala (conectando ou assistindo): o vídeo fica mudo e escondido por baixo. */
-  covering: boolean;
+  viewing: boolean;
+  liveActive: boolean;
+  liveFocused: boolean;
   /** A transmissão acabou há pouco (aviso de alguns segundos). */
   endedNotice: boolean;
   lastQuality: ScreenQualityId;
   startBroadcast(q: ScreenQuality): Promise<void>;
   stopBroadcast(): void;
   watch(): void;
-  returnToVideo(): void;
+  stopWatching(): void;
+  focusStage(focus: StageFocus): void;
   /** Fecha o aviso de erro da transmissão (do Host e do espectador). */
   dismissError(): void;
   /** Ajusta o volume da transmissão (mexer no controle tira do mudo). */
@@ -81,13 +84,16 @@ const INERT: ScreenShareValue = {
   volume: 1,
   muted: false,
   viewer: { status: 'idle', error: null },
-  covering: false,
+  viewing: false,
+  liveActive: false,
+  liveFocused: false,
   endedNotice: false,
   lastQuality: DEFAULT_SCREEN_QUALITY,
   startBroadcast: async () => {},
   stopBroadcast: () => {},
   watch: () => {},
-  returnToVideo: () => {},
+  stopWatching: () => {},
+  focusStage: () => {},
   dismissError: () => {},
   setVolume: () => {},
   toggleMuted: () => {},
@@ -142,6 +148,7 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [hasRoomMedia, setHasRoomMedia] = useState(() => Boolean(syncManager.getRoomState()?.media));
   const [{ volume, muted }, setVol] = useState(readVolume);
   const [viewerStatus, setViewerStatus] = useState<ViewerScreenStatus>('idle');
+  const [stageFocus, setStageFocus] = useState<StageFocus>('video');
   const [viewerError, setViewerError] = useState<string | null>(null);
   const [endedNotice, setEndedNotice] = useState(false);
   const [lastQuality, setLastQuality] = useState<ScreenQualityId>(readLastQuality);
@@ -151,16 +158,25 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const volumeRef = useRef(readVolume());
   const orphanStoppedFor = useRef<string | null>(null);
+  const activeRoom = useRef<string | null>(null);
+  const liveOnEntry = useRef<string | null>(null);
 
   useEffect(
     () =>
       syncManager.subscribeState(() => {
         const st = syncManager.getStatus();
+        const room = syncManager.getRoomState();
+        const nextScreen = syncManager.getScreen();
+        const roomId = room?.roomId ?? null;
+        if (roomId !== activeRoom.current) {
+          activeRoom.current = roomId;
+          liveOnEntry.current = roomId && nextScreen?.live ? nextScreen.sessionId : null;
+        }
         setConnected(st.isConnected);
         setInRoom(Boolean(st.roomId));
         setIsHost(st.isHost);
-        setScreen(syncManager.getScreen());
-        setHasRoomMedia(Boolean(syncManager.getRoomState()?.media));
+        setScreen(nextScreen);
+        setHasRoomMedia(Boolean(room?.media));
       }),
     []
   );
@@ -170,6 +186,18 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const me = syncManager.getUserId();
   const isBroadcaster = Boolean(screen && screen.hostId === me);
   const { canBroadcast } = screenAvailability({ discord, capabilities, enabled, isHost, connected });
+  const viewing = viewerStatus === 'connecting' || viewerStatus === 'watching';
+  const liveActive = viewing || hostStatus === 'starting' || hostStatus === 'live';
+  const liveFocused = liveActive && (!hasRoomMedia || stageFocus === 'live');
+
+  useEffect(() => {
+    viewerRef.current?.setVolume(viewing && liveFocused && !muted ? volume : 0);
+  }, [viewing, liveFocused, muted, volume]);
+
+  const focusStage = useCallback((focus: StageFocus) => {
+    if (focus === 'video') viewerRef.current?.setVolume(0);
+    setStageFocus(focus);
+  }, []);
 
   // Só o Host precisa saber se o servidor liga a transmissão (o espectador só vê o que chega pela sala)
   useEffect(() => {
@@ -274,6 +302,7 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const startBroadcast = useCallback(async (q: ScreenQuality) => {
     if (hostRef.current) return;
+    setStageFocus('live');
     try {
       localStorage.setItem(QUALITY_KEY, q.id);
     } catch {}
@@ -315,26 +344,36 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
           },
         }
       );
-      session.setVolume(volumeRef.current.muted ? 0 : volumeRef.current.volume);
+      session.setVolume(0);
       viewerRef.current = session;
     }
     return viewerRef.current;
   }, []);
 
   const watch = useCallback(() => {
+    setStageFocus('live');
     const session = getViewer();
     if (canvasRef.current) session.attach(canvasRef.current);
     void session.watch();
   }, [getViewer]);
 
-  const returnToVideo = useCallback(() => viewerRef.current?.returnToVideo(), []);
+  const stopWatching = useCallback(() => {
+    focusStage('video');
+    viewerRef.current?.returnToVideo();
+  }, [focusStage]);
 
-  // Sala só com a transmissão (nenhum vídeo): a transmissão É o vídeo, então quem entra já a abre, sem clicar.
-  // Uma vez por transmissão: quem voltar ao vídeo (ou fechar) não é puxado de volta.
+  // Abre a live se ela já estava no ar na entrada ou se é a única mídia disponível.
+  // Uma live iniciada depois da entrada não toma o foco de quem já está no vídeo.
   useEffect(() => {
-    if (!capabilities.viewer || isBroadcaster || !screen?.live || hasRoomMedia) return;
-    if (viewerStatus !== 'idle' && viewerStatus !== 'ended') return;
+    const enteringLive = screen?.sessionId != null && liveOnEntry.current === screen.sessionId;
+    if (hasRoomMedia && !enteringLive) {
+      autoWatchedFor.current = null;
+      return;
+    }
+    if (!capabilities.viewer || isBroadcaster || !screen?.live) return;
+    if (viewerStatus !== 'idle' && viewerStatus !== 'ended' && viewerStatus !== 'paused') return;
     if (autoWatchedFor.current === screen.sessionId) return;
+    liveOnEntry.current = null;
     autoWatchedFor.current = screen.sessionId;
     watch();
   }, [capabilities.viewer, isBroadcaster, screen, hasRoomMedia, viewerStatus, watch]);
@@ -366,7 +405,6 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const applyVolume = useCallback((next: { volume: number; muted: boolean }) => {
     volumeRef.current = next;
     setVol(next);
-    viewerRef.current?.setVolume(next.muted ? 0 : next.volume);
     try {
       localStorage.setItem(VOLUME_KEY, JSON.stringify({ v: next.volume, m: next.muted }));
     } catch {}
@@ -403,13 +441,16 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
       volume,
       muted,
       viewer: { status: viewerStatus, error: viewerError },
-      covering: viewerStatus === 'connecting' || viewerStatus === 'watching',
+      viewing,
+      liveActive,
+      liveFocused,
       endedNotice,
       lastQuality,
       startBroadcast,
       stopBroadcast,
       watch,
-      returnToVideo,
+      stopWatching,
+      focusStage,
       dismissError,
       setVolume,
       toggleMuted,
@@ -418,7 +459,7 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
       togglePreview,
       attachCanvas,
     }),
-    [canBroadcast, capabilities.viewer, screen, isBroadcaster, hostStatus, hostError, hostNotice, hostStats, preview, showPreview, hasRoomMedia, viewers, volume, muted, viewerStatus, viewerError, endedNotice, lastQuality, startBroadcast, stopBroadcast, watch, returnToVideo, dismissError, setVolume, toggleMuted, switchScreen, changeQuality, togglePreview, attachCanvas]
+    [canBroadcast, capabilities.viewer, screen, isBroadcaster, hostStatus, hostError, hostNotice, hostStats, preview, showPreview, hasRoomMedia, viewers, volume, muted, viewerStatus, viewerError, viewing, liveActive, liveFocused, endedNotice, lastQuality, startBroadcast, stopBroadcast, watch, stopWatching, focusStage, dismissError, setVolume, toggleMuted, switchScreen, changeQuality, togglePreview, attachCanvas]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

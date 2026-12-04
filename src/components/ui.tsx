@@ -679,25 +679,39 @@ export const Modal: React.FC<{
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
     if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) {
-      const preferred = dialogRef.current.querySelector<HTMLElement>(
-        '[autofocus]:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])'
-      );
+      const preferred = dialogRef.current.querySelector<HTMLElement>('[data-modal-initial-focus]') ??
+        dialogRef.current.querySelector<HTMLElement>(
+          '[autofocus]:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])'
+        );
       const fallback = dialogRef.current.querySelector<HTMLElement>('button:not([disabled]), [href]');
       (preferred || fallback)?.focus();
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !onCloseRef.current) return;
+      if (e.key !== 'Escape' && !(alert && e.key === 'Tab')) return;
       // Quando há modais aninhados (ex.: SubtitleModal sobre MediaPickerModal), apenas o modal do topo responde ao Escape
       const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
       if (dialogs.length > 0 && dialogs[dialogs.length - 1] !== dialogRef.current) return;
-      onCloseRef.current();
+      if (e.key === 'Escape') {
+        onCloseRef.current?.();
+        return;
+      }
+      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), [tabindex="0"]'
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
       prev?.focus?.();
     };
-  }, [open]);
+  }, [open, alert]);
 
   if (!open) return null;
   const modalNode = (
