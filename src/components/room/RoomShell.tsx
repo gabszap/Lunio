@@ -16,6 +16,7 @@ import { useControlsVisibility } from '../player/useControlsVisibility';
 import { GhostButton, Modal, ModalHeader, PrimaryButton } from '../ui';
 import { RoomHeader } from './RoomHeader';
 import { MemberStrip } from './MemberStrip';
+import { RoomSourceTile } from './RoomSourceTile';
 import { RoomDock } from './RoomDock';
 import { RoomSidebar, type RoomSidebarTab } from './RoomSidebar';
 import { MediaPickerModal } from './MediaPickerModal';
@@ -113,6 +114,8 @@ export const RoomShell: React.FC<RoomShellProps> = ({
 
   const screenLive = screenShare.liveActive;
   const showMediaStage = hasSource || screenLive;
+  const hasAlternateSource = hasSource && (screenLive ||
+    (screenShare.canWatch && screenShare.screen?.live && !screenShare.isBroadcaster));
   const { controlsVisible: dockVisible, resetControlsTimer: resetDockTimer } = useControlsVisibility(false);
   const { controlsVisible: liveVisible, resetControlsTimer: resetLiveTimer } = useControlsVisibility(!screenLive);
   useEffect(() => {
@@ -281,6 +284,7 @@ export const RoomShell: React.FC<RoomShellProps> = ({
                   onSelectMember={handleSelectMember}
                   collapsed={membersCollapsed}
                   onToggleCollapse={() => setMembersCollapsed((v) => !v)}
+                  sourceTile={hasAlternateSource ? <RoomSourceTile /> : undefined}
                 />
               )}
 

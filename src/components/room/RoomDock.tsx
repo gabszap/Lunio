@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
-import { Check, ChevronUp, Clock, Compass, Link2, LogOut, MonitorPlay, Share2, Terminal, Users, VideoOff } from 'lucide-react';
+import { Check, ChevronUp, Clock, Compass, Film, Link2, LogOut, MonitorPlay, Share2, Terminal, Users, VideoOff } from 'lucide-react';
 import { formatTime } from '../../lib/chapters';
 import { t } from '../../lib/i18n';
 import { copyText } from '../../lib/recent';
@@ -49,6 +49,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   const { dock: controlsVisible } = useContext(RoomControlsVisibility);
   const confirm = useContext(RoomConfirmationContext);
   const screenShare = useScreenShare();
+  const focusLabel = screenShare.liveFocused ? t('Focar vídeo da sala') : t('Focar transmissão');
 
   const shareRef = useRef<HTMLDivElement>(null);
   const copiedTimerRef = useRef<number | null>(null);
@@ -133,7 +134,18 @@ export const RoomDock: React.FC<RoomDockProps> = ({
       )}
 
       <ScreenShareControl open={screenOpen} onOpenChange={onScreenOpenChange} variant="dock" />
-      {screenShare.canWatch && screenShare.screen?.live && !screenShare.isBroadcaster && (!screenShare.viewing || screenShare.hasRoomMedia) && (
+      {isFullscreen && screenShare.hasRoomMedia && screenShare.liveActive && (
+        <button
+          type="button"
+          aria-label={focusLabel}
+          title={focusLabel}
+          onClick={() => screenShare.focusStage(screenShare.liveFocused ? 'video' : 'live')}
+          className={cx(dockBtnBase, 'bg-white/6 text-lu-text hover:bg-white/10')}
+        >
+          {screenShare.liveFocused ? <Film size={16} /> : <MonitorPlay size={16} />}
+        </button>
+      )}
+      {screenShare.canWatch && screenShare.screen?.live && !screenShare.isBroadcaster && (screenShare.viewing ? screenShare.hasRoomMedia : isFullscreen) && (
         <button
           type="button"
           aria-label={screenShare.viewing ? t('Parar de assistir') : t('Assistir transmissão')}

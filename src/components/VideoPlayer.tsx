@@ -55,7 +55,7 @@ import { usePlayerPrefs } from './player/usePlayerPrefs';
 import { usePlayerShortcuts } from './player/usePlayerShortcuts';
 import { useRoomSync } from './player/useRoomSync';
 import { useSubtitles } from './player/useSubtitles';
-import { ScreenStage, StageFocusButton } from './player/ScreenShare';
+import { ScreenStage } from './player/ScreenShare';
 import { useScreenShare } from './player/ScreenShareContext';
 import { VideoStatsOverlay } from './player/VideoStatsOverlay';
 
@@ -191,7 +191,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     if (!hasSource) return;
     const frame = requestAnimationFrame(() => subtitleManager.resize());
     return () => cancelAnimationFrame(frame);
-  }, [hasSource, liveActive, liveFocused]);
+  }, [hasSource, liveFocused]);
   const fullscreen = useFullscreen(playerRef, containerRef, onCloseWatchParty);
   const subs = useSubtitles({ playerRef, audioOffsetRef, setPaused, initialSubtitles });
   const { detectedSubtitles, readiness, setReadiness, activeSubtitle, setActiveSubtitle } = subs;
@@ -616,8 +616,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           : `relative w-full h-full lu-video-bg aspect-${aspectMode}`
       } overflow-hidden select-none group text-lu-text ${isCursorHidden ? 'hide-cursor cursor-none' : ''} ${liveFocused ? 'screen-covering' : ''}`}
     >
-      <div className={`relative h-full w-full ${liveActive ? 'lu-dual-stage' : ''}`}>
-        <div className="relative w-full h-full min-w-0 min-h-0 bg-black" data-media-slot={liveFocused ? 'secondary' : 'primary'}>
+      <div className="relative h-full w-full">
+        <div id="room-video-frame" className={`relative w-full h-full min-w-0 min-h-0 bg-black ${liveFocused ? 'invisible pointer-events-none' : ''}`}>
           {/* Vidstack Media Player Core */}
           <MediaPlayer
             ref={playerRef}
@@ -685,7 +685,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             <Captions className="vds-captions" />
           </MediaPlayer>
 
-          {liveFocused && <StageFocusButton source="video" onClick={() => screenShare.focusStage('video')} />}
           {!liveFocused && (
             <>
               {/* Fase da legenda selecionada; o gating continua dependendo da obrigatoriedade. */}

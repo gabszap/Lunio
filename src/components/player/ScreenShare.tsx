@@ -168,7 +168,7 @@ const HostPreviewBackdrop: React.FC<{ stream: MediaStream }> = ({ stream }) => {
   useEffect(() => {
     if (ref.current) ref.current.srcObject = stream;
   }, [stream]);
-  return <video ref={ref} autoPlay muted playsInline aria-hidden="true" className="absolute inset-0 z-[5] w-full h-full bg-black object-contain pointer-events-none" />;
+  return <video id="room-host-preview" ref={ref} autoPlay muted playsInline aria-hidden="true" className="absolute inset-0 z-[5] w-full h-full bg-black object-contain pointer-events-none" />;
 };
 
 // Barra flutuante embaixo, como a dos apps de compartilhar tela: pílula escura com botões de 40 px
@@ -346,25 +346,7 @@ const ViewerBar: React.FC<{ s: ScreenShareValue }> = ({ s }) => {
   );
 };
 
-export const StageFocusButton: React.FC<{ source: 'live' | 'video'; onClick: () => void }> = ({ source, onClick }) => {
-  const live = source === 'live';
-  return (
-    <button
-      type="button"
-      aria-label={live ? t('Focar transmissão') : t('Focar vídeo da sala')}
-      onClick={onClick}
-      className="group/focus absolute inset-0 z-10 flex items-end justify-between gap-2 p-2 text-left ring-1 ring-inset ring-lu-border hover:ring-lu-accent focus-visible:ring-lu-accent"
-    >
-      <span className="rounded bg-lu-bg/95 px-2 py-1 text-xs font-medium inline-flex items-center gap-1.5">
-        {live && <Dot tone="error" />}
-        {live ? t('Ao vivo') : t('Vídeo da sala')}
-      </span>
-      <Maximize size={25} className="rounded bg-lu-bg/95 p-1.5 text-lu-text group-hover/focus:text-lu-accent" />
-    </button>
-  );
-};
-
-/** A imagem da live permanece montada ao trocar entre o palco principal e a miniatura. */
+/** O renderizador da live permanece montado mesmo quando a faixa mostra sua miniatura. */
 export const ScreenStage: React.FC<{ onFullscreenToggle: () => void }> = ({ onFullscreenToggle }) => {
   const s = useScreenShare();
   const { status, error } = s.viewer;
@@ -377,11 +359,13 @@ export const ScreenStage: React.FC<{ onFullscreenToggle: () => void }> = ({ onFu
 
   return (
     <>
-      <div
-        data-media-slot={s.liveFocused ? 'primary' : 'secondary'}
-        className={cx('relative w-full h-full min-w-0 min-h-0 bg-black lu-live-frame', !s.liveActive && 'hidden')}
-      >
+      <div className={cx(
+        'absolute inset-0 bg-black lu-live-frame',
+        !s.liveActive && 'hidden',
+        !s.liveFocused && 'invisible pointer-events-none'
+      )}>
         <canvas
+          id="room-live-canvas"
           ref={s.attachCanvas}
           aria-hidden="true"
           onDoubleClick={onFullscreenToggle}
@@ -390,11 +374,6 @@ export const ScreenStage: React.FC<{ onFullscreenToggle: () => void }> = ({ onFu
         {s.viewing && s.liveFocused && <ViewerBar s={s} />}
 
         {preview && s.host.showPreview && <HostPreviewBackdrop stream={preview} />}
-        {preview && !s.host.showPreview && !s.liveFocused && (
-          <div className="absolute inset-0 z-[5] grid place-items-center bg-lu-bg text-lu-muted">
-            <EyeOff size={22} />
-          </div>
-        )}
         {preview && !s.host.showPreview && s.liveFocused && (
           <div className="absolute inset-0 z-[5] grid place-items-center bg-lu-bg bg-[radial-gradient(ellipse_at_center,var(--color-lu-elevated),transparent_70%)] p-5">
             <div className="flex max-w-xs flex-col items-center gap-3 text-center">
@@ -432,9 +411,6 @@ export const ScreenStage: React.FC<{ onFullscreenToggle: () => void }> = ({ onFu
 
         {hostLive && s.liveFocused && <HostBar s={s} />}
         {preview && s.host.showPreview && s.liveFocused && <PreviewToggle s={s} />}
-        {s.liveActive && !s.liveFocused && (
-          <StageFocusButton source="live" onClick={() => s.focusStage('live')} />
-        )}
       </div>
 
       {errorText && (

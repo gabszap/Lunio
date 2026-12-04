@@ -158,16 +158,25 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const volumeRef = useRef(readVolume());
   const orphanStoppedFor = useRef<string | null>(null);
+  const activeRoom = useRef<string | null>(null);
+  const liveOnEntry = useRef<string | null>(null);
 
   useEffect(
     () =>
       syncManager.subscribeState(() => {
         const st = syncManager.getStatus();
+        const room = syncManager.getRoomState();
+        const nextScreen = syncManager.getScreen();
+        const roomId = room?.roomId ?? null;
+        if (roomId !== activeRoom.current) {
+          activeRoom.current = roomId;
+          liveOnEntry.current = roomId && nextScreen?.live ? nextScreen.sessionId : null;
+        }
         setConnected(st.isConnected);
         setInRoom(Boolean(st.roomId));
         setIsHost(st.isHost);
-        setScreen(syncManager.getScreen());
-        setHasRoomMedia(Boolean(syncManager.getRoomState()?.media));
+        setScreen(nextScreen);
+        setHasRoomMedia(Boolean(room?.media));
       }),
     []
   );
@@ -353,16 +362,18 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
     viewerRef.current?.returnToVideo();
   }, [focusStage]);
 
-  // Sala só com a transmissão (nenhum vídeo): a transmissão É o vídeo, então quem entra já a abre, sem clicar.
-  // Tenta uma vez por transmissão enquanto não houver vídeo na sala.
+  // Abre a live se ela já estava no ar na entrada ou se é a única mídia disponível.
+  // Uma live iniciada depois da entrada não toma o foco de quem já está no vídeo.
   useEffect(() => {
-    if (hasRoomMedia) {
+    const enteringLive = screen?.sessionId != null && liveOnEntry.current === screen.sessionId;
+    if (hasRoomMedia && !enteringLive) {
       autoWatchedFor.current = null;
       return;
     }
     if (!capabilities.viewer || isBroadcaster || !screen?.live) return;
     if (viewerStatus !== 'idle' && viewerStatus !== 'ended' && viewerStatus !== 'paused') return;
     if (autoWatchedFor.current === screen.sessionId) return;
+    liveOnEntry.current = null;
     autoWatchedFor.current = screen.sessionId;
     watch();
   }, [capabilities.viewer, isBroadcaster, screen, hasRoomMedia, viewerStatus, watch]);
