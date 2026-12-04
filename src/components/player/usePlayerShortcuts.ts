@@ -48,7 +48,8 @@ export function usePlayerShortcuts(a: {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable ||
+        target.closest?.('[role="dialog"], [role="alertdialog"]')) {
         return;
       }
 

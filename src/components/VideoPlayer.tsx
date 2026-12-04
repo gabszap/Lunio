@@ -55,7 +55,7 @@ import { usePlayerPrefs } from './player/usePlayerPrefs';
 import { usePlayerShortcuts } from './player/usePlayerShortcuts';
 import { useRoomSync } from './player/useRoomSync';
 import { useSubtitles } from './player/useSubtitles';
-import { ScreenStage } from './player/ScreenShare';
+import { ScreenStage, StageFocusButton } from './player/ScreenShare';
 import { useScreenShare } from './player/ScreenShareContext';
 import { VideoStatsOverlay } from './player/VideoStatsOverlay';
 
@@ -181,13 +181,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // Preferências locais, tela cheia e legendas
   const prefs = usePlayerPrefs();
   const screenShare = useScreenShare();
-  const liveStageActive =
-    screenShare.covering || screenShare.host.status === 'starting' || screenShare.host.status === 'live';
-  // O vídeo continua sincronizado em segundo plano, sem áudio enquanto a live está no palco.
+  const { liveActive, liveFocused } = screenShare;
+  // O vídeo segue sincronizado na miniatura. Só a fonte em foco tem som.
   useEffect(() => {
     const player = playerRef.current;
-    if (player) player.muted = muted || liveStageActive;
-  }, [muted, liveStageActive]);
+    if (player) player.muted = muted || liveFocused;
+  }, [muted, liveFocused]);
+  useEffect(() => {
+    if (!hasSource) return;
+    const frame = requestAnimationFrame(() => subtitleManager.resize());
+    return () => cancelAnimationFrame(frame);
+  }, [hasSource, liveActive, liveFocused]);
   const fullscreen = useFullscreen(playerRef, containerRef, onCloseWatchParty);
   const subs = useSubtitles({ playerRef, audioOffsetRef, setPaused, initialSubtitles });
   const { detectedSubtitles, readiness, setReadiness, activeSubtitle, setActiveSubtitle } = subs;
@@ -280,8 +284,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const controls = useControlsVisibility(paused);
   const { handleMenuOpenChange } = controls;
   useEffect(() => {
-    if (liveStageActive) handleMenuOpenChange(false);
-  }, [liveStageActive, handleMenuOpenChange]);
+    if (liveFocused) handleMenuOpenChange(false);
+  }, [liveFocused, handleMenuOpenChange]);
 
   // Fila da sala: o botão "próximo" só fica ativo com itens na fila
   const [queueSize, setQueueSize] = useState(() => syncManager.getPlaylist().length);
@@ -395,7 +399,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     activeSubtitle,
     detectedSubtitles,
     isFullscreen: fullscreen.isFullscreen,
-    videoActive: !liveStageActive,
+    videoActive: !liveFocused,
     syncStatus,
     skippableChapter,
     isYouTube: isYouTubeSource,
@@ -454,7 +458,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const isNativeFsStandby = typeof document !== 'undefined' && !!document.fullscreenElement;
     const isWindowFsStandby = isFullscreen && !isNativeFsStandby;
 
-    if (liveStageActive) {
+    if (liveActive) {
       return (
         <div
           id="video-player-standby"
@@ -501,7 +505,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }
 
   const { controlsVisible, resetControlsTimer } = controls;
-  const isCursorHidden = !liveStageActive && !controlsVisible && !paused;
+  const isCursorHidden = !liveFocused && !controlsVisible && !paused;
   const showControls = controlsVisible || paused;
 
   const isNativeFs = typeof document !== 'undefined' && !!document.fullscreenElement;
@@ -610,324 +614,328 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           : isFullscreen
           ? `h-full aspect-auto rounded-none bg-black aspect-${aspectMode}`
           : `relative w-full h-full lu-video-bg aspect-${aspectMode}`
-      } overflow-hidden select-none group text-lu-text ${isCursorHidden ? 'hide-cursor cursor-none' : ''} ${liveStageActive ? 'screen-covering' : ''}`}
+      } overflow-hidden select-none group text-lu-text ${isCursorHidden ? 'hide-cursor cursor-none' : ''} ${liveFocused ? 'screen-covering' : ''}`}
     >
-      {/* Vidstack Media Player Core */}
-      <MediaPlayer
-        ref={playerRef}
-        src={audio.mediaSource}
-        // Remux fMP4 não aceita seek (seekable = 0–0): sem a duração real o Vidstack calcula duration = 0 e,
-        // a cada play depois de um pause, "reinicia" o trecho do começo. Informar a duração evita isso.
-        duration={audio.isRemuxStream && duration > 0 ? duration : undefined}
-        autoPlay={autoPlay && (!readiness.selectedSubtitle.required || (readiness.selectedSubtitle.ready && !readiness.selectedSubtitle.failed))}
-        // hls.js vem do próprio pacote (carregado só quando um áudio alternativo usa HLS), nunca de CDN
-        onProviderChange={(provider) => {
-          if (provider) providerReadyRef.current = true;
-          if (isHLSProvider(provider)) {
-            provider.library = () => import('hls.js');
-            provider.config = {
-              capLevelToPlayerSize: false,
-              abrEwmaDefaultEstimate: 20_000_000,
-              startLevel: -1,
-            };
-          }
-          const videoEl = getVideoElement(playerRef);
-          if (videoEl) audioBoost.attachToElement(videoEl);
-        }}
-        onQualitiesChange={syncQualitiesFromPlayer}
-        onQualityChange={syncQualitiesFromPlayer}
-        // O MediaProvider do Vidstack (React) só carrega o provedor ao montar o <video>. Ao trocar de "video" para "hls"
-        // (e voltar) o elemento é o mesmo, então pedimos o carregamento do provedor novo à mão (exceto YouTube iframe).
-        onProviderLoaderChange={(loader) => {
-          if (!loader || !providerReadyRef.current) return;
-          if (resolvedStreamUrl.startsWith('youtube/') || loader.name === 'youtube') return;
-          requestAnimationFrame(() => {
-            const videoEl = playerRef.current?.el?.querySelector('video') as HTMLVideoElement | null;
-            if (videoEl) mediaProviderRef.current?.load(videoEl);
-          });
-        }}
-        playsInline
-        logLevel="warn"
-        playbackRate={playbackRate}
-        volume={volume}
-        muted={muted || liveStageActive}
-        inert={liveStageActive}
-        onCanPlay={playerEvents.onCanPlay}
-        onTimeUpdate={playerEvents.onTimeUpdate}
-        onPlay={playerEvents.onPlay}
-        onPlaying={playerEvents.onPlaying}
-        onPause={playerEvents.onPause}
-        onDurationChange={playerEvents.onDurationChange}
-        onProgress={playerEvents.onProgress}
-        onWaiting={playerEvents.onWaiting}
-        onEnded={() => {
-          // Fim do vídeo: o Host passa para o próximo da fila (os outros seguem o Host)
-          playNextInQueue();
-        }}
-        onError={playerEvents.onError}
-        className={`w-full h-full aspect-${aspectMode} ${liveStageActive ? 'invisible' : ''} ${
-          aspectMode === 'stretch'
-            ? 'aspect-stretch object-fill [&_video]:!object-fill [&_video]:!w-full [&_video]:!h-full'
-            : aspectMode === 'fill'
-            ? 'aspect-fill object-cover [&_video]:!object-cover [&_video]:!w-full [&_video]:!h-full'
-            : 'aspect-fit object-contain [&_video]:!object-contain [&_video]:!w-full [&_video]:!h-full'
-        }`}
-      >
-        <MediaProvider ref={mediaProviderRef} className="w-full h-full flex items-center justify-center [&_video]:!max-w-none [&_video]:!max-h-none [&_video]:!w-full [&_video]:!h-full">
-          {/* SubtitleManager owns custom tracks and their converted, retimed blobs. */}
-        </MediaProvider>
-        <Captions className="vds-captions" />
-      </MediaPlayer>
-
-      <ScreenStage onFullscreenToggle={fullscreen.handleFullscreenToggle} />
-      {syncStatus.reconnecting && <ReconnectingBanner />}
-
-      {!liveStageActive && (
-        <>
-          {/* Fase da legenda selecionada; o gating continua dependendo da obrigatoriedade. */}
-          {subs.isPreparingSubtitle && !subs.subtitleFailurePrompt && (
-            <SubtitlePreparingBadge label={activeSubtitle?.label} status={subs.subtitlePreparationStatus} />
-          )}
-
-          {/* Falha na legenda obrigatória ou legenda bitmap sem suporte (PGS/VobSub) */}
-          {subs.subtitleFailurePrompt &&
-            (readiness.selectedSubtitle.required || subs.subtitleFailurePrompt.code === 'BITMAP_NOT_SUPPORTED') && (
-            <SubtitleFailurePrompt
-              prompt={subs.subtitleFailurePrompt}
-              hasNext={Boolean(subs.findNextSubtitle())}
-              onTryNext={subs.handleTryNextSubtitle}
-              onWatchWithout={subs.handleWatchWithoutSubtitle}
-            />
-          )}
-
-          {/* Erro de reprodução (Player · Erro de stream) */}
-          {playbackError && !isSwitchingAudioRef.current && (
-            <PlaybackErrorOverlay
-              error={playbackError}
-              onBack={onBack}
-              onReconnect={() => {
-                setPlaybackError(null);
-                isSwitchingAudioRef.current = false;
-                audioOffsetRef.current = 0;
-                subtitleManager.setTimeOffset(0);
-                audio.hlsModeRef.current = false;
-                audio.pendingSeekRef.current = null;
-                const ytId = getYouTubeId(source.src);
-                if (ytId) {
-                  setResolvedStreamUrl(`youtube/${ytId}`);
-                  return;
-                }
-                setResolvedStreamUrl(`/api/proxy?url=${encodeURIComponent(source.src)}#.mp4`);
-                const videoEl = playerRef.current?.el?.querySelector('video');
-                if (videoEl) {
-                  videoEl.load();
-                }
-              }}
-            />
-          )}
-
-          {/* Buffering */}
-          {isBuffering && !paused && !playbackError && <BufferingOverlay bufferAheadNow={bufferAheadNow} />}
-
-          {/* Espectador: vídeo pausado pelo Host */}
-          {paused && isViewer && !playbackError && <HostPausedOverlay pausedByName={pausedByName} />}
-
-          {/* Clique no vídeo: play/pause; duplo clique: tela cheia */}
-          <div
-            id="player-click-backdrop"
-            className="absolute inset-0 z-10 cursor-pointer"
-            onClick={playback.handlePlayToggle}
-            onDoubleClick={fullscreen.handleFullscreenToggle}
-          />
-
-          {/* Este navegador não decodifica o vídeo (HEVC, 10 bits…): o som toca e a imagem não aparece */}
-          {codecNotice.notice && <CodecNotice notice={codecNotice.notice} onDismiss={codecNotice.dismiss} />}
-
-          {/* Retomar de onde parou */}
-          {resumePrompt && (!syncStatus.isConnected || syncStatus.isHost) && (
-            <ResumePrompt prompt={resumePrompt} onResume={playback.handleResumePlayback} onDismiss={() => setResumePrompt(null)} />
-          )}
-
-          {/* Pular abertura / encerramento / resumo (Player · Pular abertura) */}
-          {/* Some enquanto um menu (ajustes, legendas, áudio…) está aberto, para não ficar por cima dele */}
-          {skippableChapter && !controls.menuOpen && (
-            <SkipChapterButton
-              chapter={skippableChapter}
-              showControls={showControls}
-              skipProgress={skipProgress}
-              viewer={isViewer}
-              voted={skipVote.voted}
-              vote={skipVote.chapterVote}
-              autoSkipIn={skipVote.autoSkipIn}
-              onSkip={() => {
-                if (isViewer) {
-                  skipVote.toggleVote();
-                  return;
-                }
-                logger.action(`[Player] ${skippableChapter.label} → ${formatTime(skippableChapter.targetTime)}`);
-                playback.handleSeek(skippableChapter.targetTime);
-              }}
-            />
-          )}
-
-          {/* Cartão "Próximo episódio": aparece no capítulo de encerramento (ED/Ending) ou nos últimos 15 s se não houver capítulo */}
-          {showNextEpisodeCard && nextCatalogEpisode && (
-            <div
-              id="next-episode-prompt"
-              onClick={(e) => e.stopPropagation()}
-              className={`pointer-events-auto absolute right-4 sm:right-6 z-40 w-[min(340px,calc(100%-32px))] p-3.5 rounded-[16px] bg-lu-bg2/94 backdrop-blur-md border border-lu-border-strong shadow-[0_16px_40px_rgba(0,0,0,0.65)] flex flex-col gap-2.5 transition-[bottom] duration-200 ${
-                skippableChapter
-                  ? showControls
-                    ? 'bottom-[168px] sm:bottom-[176px]'
-                    : 'bottom-[78px]'
-                  : showControls
-                  ? 'bottom-24 sm:bottom-28'
-                  : 'bottom-6'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-lu-accent">
-                    {t('Próximo episódio')} · {episodeTag(nextCatalogEpisode.season, nextCatalogEpisode.episode)}
-                  </div>
-                  <div className="text-[14px] font-semibold text-lu-text truncate mt-0.5">
-                    {nextCatalogEpisode.title || t('Episódio {v1}', { v1: nextCatalogEpisode.episode })}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  aria-label={t('Fechar')}
-                  onClick={() => setDismissedNextFor(seriesContext?.currentEpisodeId ?? '')}
-                  className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-lu-muted hover:text-lu-text hover:bg-white/8 flex-none"
-                >
-                  <X size={15} />
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  resetControlsTimer();
-                  setNextEpisodeTarget(nextCatalogEpisode);
-                }}
-                className="w-full h-9 px-3 rounded-[10px] inline-flex items-center justify-center gap-2 bg-lu-accent text-lu-bg hover:bg-lu-accent-hover text-[13px] font-semibold transition-colors"
-              >
-                <Play size={14} className="fill-current" />
-                <span>{t('Escolher fonte do próximo')}</span>
-              </button>
-            </div>
-          )}
-
-          {/* Controles (somem após 3 s de inatividade) */}
-          <div
-            className={`absolute inset-0 z-30 transition-opacity duration-300 ${
-              showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+      <div className={`relative h-full w-full ${liveActive ? 'lu-dual-stage' : ''}`}>
+        <div className="relative w-full h-full min-w-0 min-h-0 bg-black" data-media-slot={liveFocused ? 'secondary' : 'primary'}>
+          {/* Vidstack Media Player Core */}
+          <MediaPlayer
+            ref={playerRef}
+            src={audio.mediaSource}
+            // Remux fMP4 não aceita seek (seekable = 0–0): sem a duração real o Vidstack calcula duration = 0 e,
+            // a cada play depois de um pause, "reinicia" o trecho do começo. Informar a duração evita isso.
+            duration={audio.isRemuxStream && duration > 0 ? duration : undefined}
+            autoPlay={autoPlay && (!readiness.selectedSubtitle.required || (readiness.selectedSubtitle.ready && !readiness.selectedSubtitle.failed))}
+            // hls.js vem do próprio pacote (carregado só quando um áudio alternativo usa HLS), nunca de CDN
+            onProviderChange={(provider) => {
+              if (provider) providerReadyRef.current = true;
+              if (isHLSProvider(provider)) {
+                provider.library = () => import('hls.js');
+                provider.config = {
+                  capLevelToPlayerSize: false,
+                  abrEwmaDefaultEstimate: 20_000_000,
+                  startLevel: -1,
+                };
+              }
+              const videoEl = getVideoElement(playerRef);
+              if (videoEl) audioBoost.attachToElement(videoEl);
+            }}
+            onQualitiesChange={syncQualitiesFromPlayer}
+            onQualityChange={syncQualitiesFromPlayer}
+            // O MediaProvider do Vidstack (React) só carrega o provedor ao montar o <video>. Ao trocar de "video" para "hls"
+            // (e voltar) o elemento é o mesmo, então pedimos o carregamento do provedor novo à mão (exceto YouTube iframe).
+            onProviderLoaderChange={(loader) => {
+              if (!loader || !providerReadyRef.current) return;
+              if (resolvedStreamUrl.startsWith('youtube/') || loader.name === 'youtube') return;
+              requestAnimationFrame(() => {
+                const videoEl = playerRef.current?.el?.querySelector('video') as HTMLVideoElement | null;
+                if (videoEl) mediaProviderRef.current?.load(videoEl);
+              });
+            }}
+            playsInline
+            logLevel="warn"
+            playbackRate={playbackRate}
+            volume={volume}
+            muted={muted || liveFocused}
+            inert={liveFocused}
+            onCanPlay={playerEvents.onCanPlay}
+            onTimeUpdate={playerEvents.onTimeUpdate}
+            onPlay={playerEvents.onPlay}
+            onPlaying={playerEvents.onPlaying}
+            onPause={playerEvents.onPause}
+            onDurationChange={playerEvents.onDurationChange}
+            onProgress={playerEvents.onProgress}
+            onWaiting={playerEvents.onWaiting}
+            onEnded={() => {
+              // Fim do vídeo: o Host passa para o próximo da fila (os outros seguem o Host)
+              playNextInQueue();
+            }}
+            onError={playerEvents.onError}
+            className={`w-full h-full aspect-${aspectMode} ${
+              aspectMode === 'stretch'
+                ? 'aspect-stretch object-fill [&_video]:!object-fill [&_video]:!w-full [&_video]:!h-full'
+                : aspectMode === 'fill'
+                ? 'aspect-fill object-cover [&_video]:!object-cover [&_video]:!w-full [&_video]:!h-full'
+                : 'aspect-fit object-contain [&_video]:!object-contain [&_video]:!w-full [&_video]:!h-full'
             }`}
           >
-            <PlayerControls
-              title={mediaTitle}
-              paused={paused}
-              currentTime={currentTime}
-              duration={duration}
-              buffered={buffered}
-              bufferedRanges={bufferedRanges}
-              isInspecting={isInspecting}
-              parsedMetadata={parsedMetadata}
-              videoInfo={videoInfo}
-              liveResolution={liveResolution}
-              qualities={videoQualities}
-              autoQuality={autoQuality}
-              onQualitySelect={handleQualitySelect}
-              isYouTube={isYouTubeSource}
-              volume={volume}
-              muted={muted}
-              playbackRate={playbackRate}
-              volumeBoost={prefs.volumeBoost}
-              isFullscreen={isFullscreen}
-              isPip={fullscreen.isPip}
-              canPip={canPip}
-              aspectCover={aspectMode !== 'fit'}
-              aspectMode={aspectMode}
-              chapters={normalizedChapters}
-              subtitles={detectedSubtitles}
-              activeSubtitle={activeSubtitle}
-              audioTracks={detectedAudioTracks}
-              activeAudioTrack={activeAudioTrack}
-              onPlayToggle={playback.handlePlayToggle}
-              onSeek={playback.handleSeek}
-              onVolumeChange={playback.handleVolumeChange}
-              onMuteToggle={playback.handleMuteToggle}
-              onPlaybackRateChange={playback.handlePlaybackRateChange}
-              onVolumeBoostChange={playback.handleVolumeBoostChange}
-              autoSkipIntro={prefs.autoSkipIntro}
-              onAutoSkipIntroChange={prefs.setAutoSkipIntro}
-              audioDelay={prefs.audioDelay}
-              onAudioDelayChange={prefs.handleAudioDelayChange}
-              subtitleDelay={prefs.subtitleDelay}
-              onSubtitleDelayChange={prefs.handleSubtitleDelayChange}
-              subtitleFontSize={prefs.subtitleFontSize}
-              onSubtitleFontSizeChange={prefs.handleSubtitleFontSizeChange}
-              subtitleBottomOffset={prefs.subtitleBottomOffset}
-              onSubtitleBottomOffsetChange={prefs.handleSubtitleBottomOffsetChange}
-              onFullscreenToggle={fullscreen.handleFullscreenToggle}
-              onPipToggle={fullscreen.handlePipToggle}
-              onToggleAspect={prefs.handleToggleAspect}
-              // Legenda selecionada é estado local: nada é enviado à sala
-              onSubtitleChange={(sub) => setActiveSubtitle(sub)}
-              onAudioTrackChange={audio.handleAudioTrackChange}
-              onWatchPartyToggle={handleToggleWatchParty}
-              watchPartyMembersCount={syncStatus.membersCount}
-              isWatchPartyConnected={syncStatus.isConnected}
-              isHost={syncStatus.isHost}
-              onBack={isFullscreen ? undefined : onBack}
-              onAddSubtitle={onAddSubtitle}
-              seriesContext={seriesContext}
-              onSelectEpisodeStream={onSelectEpisodeStream}
-              externalEpisodesTarget={nextEpisodeTarget}
-              onExternalEpisodesTargetConsumed={() => setNextEpisodeTarget(null)}
-              onNext={syncStatus.isConnected && syncStatus.isHost ? playNextInQueue : undefined}
-              hasNext={queueSize > 0}
-              viewerBehindSec={viewerBehindSec}
-              onResync={isViewer ? handleViewerResync : undefined}
-              showStats={showStats}
-              onToggleStats={() => setShowStats((v) => !v)}
-              onMenuOpenChange={handleMenuOpenChange}
-            />
-          </div>
+            <MediaProvider ref={mediaProviderRef} className="w-full h-full flex items-center justify-center [&_video]:!max-w-none [&_video]:!max-h-none [&_video]:!w-full [&_video]:!h-full">
+              {/* SubtitleManager owns custom tracks and their converted, retimed blobs. */}
+            </MediaProvider>
+            <Captions className="vds-captions" />
+          </MediaPlayer>
 
-          <VideoStatsOverlay
-            open={showStats}
-            onClose={() => setShowStats(false)}
-            playerRef={playerRef}
-            videoInfo={videoInfo}
-            mediaMeta={mediaMeta}
-            activeAudioTrack={activeAudioTrack}
-            activeSubtitle={activeSubtitle}
-            resolvedStreamUrl={resolvedStreamUrl}
-            isRemuxStream={audio.isRemuxStream}
-            isYouTube={isYouTubeSource}
-            currentTime={currentTime}
-            duration={duration}
-            buffered={buffered}
-            bufferedRanges={bufferedRanges}
-            playbackRate={playbackRate}
-          />
+          {liveFocused && <StageFocusButton source="video" onClick={() => screenShare.focusStage('video')} />}
+          {!liveFocused && (
+            <>
+              {/* Fase da legenda selecionada; o gating continua dependendo da obrigatoriedade. */}
+              {subs.isPreparingSubtitle && !subs.subtitleFailurePrompt && (
+                <SubtitlePreparingBadge label={activeSubtitle?.label} status={subs.subtitlePreparationStatus} />
+              )}
 
-          {/* Com os controles escondidos, sobra só uma linha fina de progresso (Player · Inativo) */}
-          {!showControls && (
-            <div
-              aria-hidden="true"
-              className="absolute left-0 bottom-0 h-0.5 bg-lu-accent/70 z-20 pointer-events-none"
-              style={{ width: `${progressPct}%` }}
-            />
+              {/* Falha na legenda obrigatória ou legenda bitmap sem suporte (PGS/VobSub) */}
+              {subs.subtitleFailurePrompt &&
+                (readiness.selectedSubtitle.required || subs.subtitleFailurePrompt.code === 'BITMAP_NOT_SUPPORTED') && (
+                <SubtitleFailurePrompt
+                  prompt={subs.subtitleFailurePrompt}
+                  hasNext={Boolean(subs.findNextSubtitle())}
+                  onTryNext={subs.handleTryNextSubtitle}
+                  onWatchWithout={subs.handleWatchWithoutSubtitle}
+                />
+              )}
+
+              {/* Erro de reprodução (Player · Erro de stream) */}
+              {playbackError && !isSwitchingAudioRef.current && (
+                <PlaybackErrorOverlay
+                  error={playbackError}
+                  onBack={onBack}
+                  onReconnect={() => {
+                    setPlaybackError(null);
+                    isSwitchingAudioRef.current = false;
+                    audioOffsetRef.current = 0;
+                    subtitleManager.setTimeOffset(0);
+                    audio.hlsModeRef.current = false;
+                    audio.pendingSeekRef.current = null;
+                    const ytId = getYouTubeId(source.src);
+                    if (ytId) {
+                      setResolvedStreamUrl(`youtube/${ytId}`);
+                      return;
+                    }
+                    setResolvedStreamUrl(`/api/proxy?url=${encodeURIComponent(source.src)}#.mp4`);
+                    const videoEl = playerRef.current?.el?.querySelector('video');
+                    if (videoEl) {
+                      videoEl.load();
+                    }
+                  }}
+                />
+              )}
+
+              {/* Buffering */}
+              {isBuffering && !paused && !playbackError && <BufferingOverlay bufferAheadNow={bufferAheadNow} />}
+
+              {/* Espectador: vídeo pausado pelo Host */}
+              {paused && isViewer && !playbackError && <HostPausedOverlay pausedByName={pausedByName} />}
+
+              {/* Clique no vídeo: play/pause; duplo clique: tela cheia */}
+              <div
+                id="player-click-backdrop"
+                className="absolute inset-0 z-10 cursor-pointer"
+                onClick={playback.handlePlayToggle}
+                onDoubleClick={fullscreen.handleFullscreenToggle}
+              />
+
+              {/* Este navegador não decodifica o vídeo (HEVC, 10 bits…): o som toca e a imagem não aparece */}
+              {codecNotice.notice && <CodecNotice notice={codecNotice.notice} onDismiss={codecNotice.dismiss} />}
+
+              {/* Retomar de onde parou */}
+              {resumePrompt && (!syncStatus.isConnected || syncStatus.isHost) && (
+                <ResumePrompt prompt={resumePrompt} onResume={playback.handleResumePlayback} onDismiss={() => setResumePrompt(null)} />
+              )}
+
+              {/* Pular abertura / encerramento / resumo (Player · Pular abertura) */}
+              {/* Some enquanto um menu (ajustes, legendas, áudio…) está aberto, para não ficar por cima dele */}
+              {skippableChapter && !controls.menuOpen && (
+                <SkipChapterButton
+                  chapter={skippableChapter}
+                  showControls={showControls}
+                  skipProgress={skipProgress}
+                  viewer={isViewer}
+                  voted={skipVote.voted}
+                  vote={skipVote.chapterVote}
+                  autoSkipIn={skipVote.autoSkipIn}
+                  onSkip={() => {
+                    if (isViewer) {
+                      skipVote.toggleVote();
+                      return;
+                    }
+                    logger.action(`[Player] ${skippableChapter.label} → ${formatTime(skippableChapter.targetTime)}`);
+                    playback.handleSeek(skippableChapter.targetTime);
+                  }}
+                />
+              )}
+
+              {/* Cartão "Próximo episódio": aparece no capítulo de encerramento (ED/Ending) ou nos últimos 15 s se não houver capítulo */}
+              {showNextEpisodeCard && nextCatalogEpisode && (
+                <div
+                  id="next-episode-prompt"
+                  onClick={(e) => e.stopPropagation()}
+                  className={`pointer-events-auto absolute right-4 sm:right-6 z-40 w-[min(340px,calc(100%-32px))] p-3.5 rounded-[16px] bg-lu-bg2/94 backdrop-blur-md border border-lu-border-strong shadow-[0_16px_40px_rgba(0,0,0,0.65)] flex flex-col gap-2.5 transition-[bottom] duration-200 ${
+                    skippableChapter
+                      ? showControls
+                        ? 'bottom-[168px] sm:bottom-[176px]'
+                        : 'bottom-[78px]'
+                      : showControls
+                      ? 'bottom-24 sm:bottom-28'
+                      : 'bottom-6'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-lu-accent">
+                        {t('Próximo episódio')} · {episodeTag(nextCatalogEpisode.season, nextCatalogEpisode.episode)}
+                      </div>
+                      <div className="text-[14px] font-semibold text-lu-text truncate mt-0.5">
+                        {nextCatalogEpisode.title || t('Episódio {v1}', { v1: nextCatalogEpisode.episode })}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={t('Fechar')}
+                      onClick={() => setDismissedNextFor(seriesContext?.currentEpisodeId ?? '')}
+                      className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-lu-muted hover:text-lu-text hover:bg-white/8 flex-none"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetControlsTimer();
+                      setNextEpisodeTarget(nextCatalogEpisode);
+                    }}
+                    className="w-full h-9 px-3 rounded-[10px] inline-flex items-center justify-center gap-2 bg-lu-accent text-lu-bg hover:bg-lu-accent-hover text-[13px] font-semibold transition-colors"
+                  >
+                    <Play size={14} className="fill-current" />
+                    <span>{t('Escolher fonte do próximo')}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Controles (somem após 3 s de inatividade) */}
+              <div
+                className={`absolute inset-0 z-30 transition-opacity duration-300 ${
+                  showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                }`}
+              >
+                <PlayerControls
+                  title={mediaTitle}
+                  paused={paused}
+                  currentTime={currentTime}
+                  duration={duration}
+                  buffered={buffered}
+                  bufferedRanges={bufferedRanges}
+                  isInspecting={isInspecting}
+                  parsedMetadata={parsedMetadata}
+                  videoInfo={videoInfo}
+                  liveResolution={liveResolution}
+                  qualities={videoQualities}
+                  autoQuality={autoQuality}
+                  onQualitySelect={handleQualitySelect}
+                  isYouTube={isYouTubeSource}
+                  volume={volume}
+                  muted={muted}
+                  playbackRate={playbackRate}
+                  volumeBoost={prefs.volumeBoost}
+                  isFullscreen={isFullscreen}
+                  isPip={fullscreen.isPip}
+                  canPip={canPip}
+                  aspectCover={aspectMode !== 'fit'}
+                  aspectMode={aspectMode}
+                  chapters={normalizedChapters}
+                  subtitles={detectedSubtitles}
+                  activeSubtitle={activeSubtitle}
+                  audioTracks={detectedAudioTracks}
+                  activeAudioTrack={activeAudioTrack}
+                  onPlayToggle={playback.handlePlayToggle}
+                  onSeek={playback.handleSeek}
+                  onVolumeChange={playback.handleVolumeChange}
+                  onMuteToggle={playback.handleMuteToggle}
+                  onPlaybackRateChange={playback.handlePlaybackRateChange}
+                  onVolumeBoostChange={playback.handleVolumeBoostChange}
+                  autoSkipIntro={prefs.autoSkipIntro}
+                  onAutoSkipIntroChange={prefs.setAutoSkipIntro}
+                  audioDelay={prefs.audioDelay}
+                  onAudioDelayChange={prefs.handleAudioDelayChange}
+                  subtitleDelay={prefs.subtitleDelay}
+                  onSubtitleDelayChange={prefs.handleSubtitleDelayChange}
+                  subtitleFontSize={prefs.subtitleFontSize}
+                  onSubtitleFontSizeChange={prefs.handleSubtitleFontSizeChange}
+                  subtitleBottomOffset={prefs.subtitleBottomOffset}
+                  onSubtitleBottomOffsetChange={prefs.handleSubtitleBottomOffsetChange}
+                  onFullscreenToggle={fullscreen.handleFullscreenToggle}
+                  onPipToggle={fullscreen.handlePipToggle}
+                  onToggleAspect={prefs.handleToggleAspect}
+                  // Legenda selecionada é estado local: nada é enviado à sala
+                  onSubtitleChange={(sub) => setActiveSubtitle(sub)}
+                  onAudioTrackChange={audio.handleAudioTrackChange}
+                  onWatchPartyToggle={handleToggleWatchParty}
+                  watchPartyMembersCount={syncStatus.membersCount}
+                  isWatchPartyConnected={syncStatus.isConnected}
+                  isHost={syncStatus.isHost}
+                  onBack={isFullscreen ? undefined : onBack}
+                  onAddSubtitle={onAddSubtitle}
+                  seriesContext={seriesContext}
+                  onSelectEpisodeStream={onSelectEpisodeStream}
+                  externalEpisodesTarget={nextEpisodeTarget}
+                  onExternalEpisodesTargetConsumed={() => setNextEpisodeTarget(null)}
+                  onNext={syncStatus.isConnected && syncStatus.isHost ? playNextInQueue : undefined}
+                  hasNext={queueSize > 0}
+                  viewerBehindSec={viewerBehindSec}
+                  onResync={isViewer ? handleViewerResync : undefined}
+                  showStats={showStats}
+                  onToggleStats={() => setShowStats((v) => !v)}
+                  onMenuOpenChange={handleMenuOpenChange}
+                />
+              </div>
+
+              <VideoStatsOverlay
+                open={showStats}
+                onClose={() => setShowStats(false)}
+                playerRef={playerRef}
+                videoInfo={videoInfo}
+                mediaMeta={mediaMeta}
+                activeAudioTrack={activeAudioTrack}
+                activeSubtitle={activeSubtitle}
+                resolvedStreamUrl={resolvedStreamUrl}
+                isRemuxStream={audio.isRemuxStream}
+                isYouTube={isYouTubeSource}
+                currentTime={currentTime}
+                duration={duration}
+                buffered={buffered}
+                bufferedRanges={bufferedRanges}
+                playbackRate={playbackRate}
+              />
+
+              {/* Com os controles escondidos, sobra só uma linha fina de progresso (Player · Inativo) */}
+              {!showControls && (
+                <div
+                  aria-hidden="true"
+                  className="absolute left-0 bottom-0 h-0.5 bg-lu-accent/70 z-20 pointer-events-none"
+                  style={{ width: `${progressPct}%` }}
+                />
+              )}
+
+              {/* OSD: atalhos de sincronia, tamanho de legenda, ajuste de tela e eventos da sala */}
+              {(prefs.osdToast || prefs.aspectToast || room.syncToast) && (
+                <PlayerToasts osdToast={prefs.osdToast} aspectToast={prefs.aspectToast} syncToast={room.syncToast} />
+              )}
+            </>
           )}
+        </div>
+        <ScreenStage onFullscreenToggle={fullscreen.handleFullscreenToggle} />
+      </div>
 
-          {/* OSD: atalhos de sincronia, tamanho de legenda, ajuste de tela e eventos da sala */}
-          {(prefs.osdToast || prefs.aspectToast || room.syncToast) && (
-            <PlayerToasts osdToast={prefs.osdToast} aspectToast={prefs.aspectToast} syncToast={room.syncToast} />
-          )}
-        </>
-      )}
-
+      {syncStatus.reconnecting && <ReconnectingBanner />}
       {/* Mensagens do chat com o painel fechado (até 3) */}
       {!isWatchPartyOpen && room.chatToasts.length > 0 && (
         <ChatToasts

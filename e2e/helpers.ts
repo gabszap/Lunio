@@ -27,8 +27,14 @@ export async function newUser(browser: Browser): Promise<{ context: BrowserConte
     await route.fallback({ headers: { ...await route.request().allHeaders(), ...clientHeaders } });
   });
   const page = await context.newPage();
-  page.on('dialog', (d) => void d.accept()); // confirmações de expulsar/banir
+  page.on('dialog', (d) => void (d.type() === 'beforeunload' ? d.accept() : d.dismiss()));
   return { context, page };
+}
+
+export async function confirmRoomAction(page: Page, action: string) {
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: action, exact: true }).click();
 }
 
 /** Preenche o apelido no modal "Como você quer ser chamado?" e confirma. */

@@ -1,11 +1,13 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
-import { Check, ChevronUp, Clock, Compass, Link2, LogOut, Share2, Terminal, Users, VideoOff } from 'lucide-react';
+import { Check, ChevronUp, Clock, Compass, Link2, LogOut, MonitorPlay, Share2, Terminal, Users, VideoOff } from 'lucide-react';
 import { formatTime } from '../../lib/chapters';
 import { t } from '../../lib/i18n';
 import { copyText } from '../../lib/recent';
 import { syncManager } from '../../lib/sync';
 import { RoomControlsVisibility, ScreenShareControl } from '../player/ScreenShare';
+import { useScreenShare } from '../player/ScreenShareContext';
 import { cx, useDismiss } from '../ui';
+import { RoomConfirmationContext } from './RoomConfirmation';
 
 export interface RoomDockProps {
   connected: boolean;
@@ -45,6 +47,8 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [hovered, setHovered] = useState(false);
   const { dock: controlsVisible } = useContext(RoomControlsVisibility);
+  const confirm = useContext(RoomConfirmationContext);
+  const screenShare = useScreenShare();
 
   const shareRef = useRef<HTMLDivElement>(null);
   const copiedTimerRef = useRef<number | null>(null);
@@ -112,7 +116,15 @@ export const RoomDock: React.FC<RoomDockProps> = ({
           aria-label={t('Remover vídeo da sala')}
           title={t('Remover vídeo da sala')}
           onClick={() => {
-            if (window.confirm(t('Remover o vídeo atual da sala?'))) syncManager.emitMediaClear();
+            const media = syncManager.getRoomState()?.media;
+            if (!media) return;
+            confirm({
+              title: t('Remover o vídeo atual da sala?'),
+              description: t('O vídeo será removido para todos na sala.'),
+              action: t('Remover vídeo da sala'),
+              danger: true,
+              onConfirm: () => syncManager.emitMediaClear(media.generation),
+            });
           }}
           className={cx(dockBtnBase, 'bg-white/6 text-lu-muted hover:bg-white/10 hover:text-lu-text')}
         >
@@ -121,6 +133,18 @@ export const RoomDock: React.FC<RoomDockProps> = ({
       )}
 
       <ScreenShareControl open={screenOpen} onOpenChange={onScreenOpenChange} variant="dock" />
+      {screenShare.canWatch && screenShare.screen?.live && !screenShare.isBroadcaster && (!screenShare.viewing || screenShare.hasRoomMedia) && (
+        <button
+          type="button"
+          aria-label={screenShare.viewing ? t('Parar de assistir') : t('Assistir transmissão')}
+          title={screenShare.viewing ? t('Parar de assistir') : t('Assistir transmissão')}
+          onClick={screenShare.viewing ? screenShare.stopWatching : screenShare.watch}
+          className={cx(dockBtnBase, screenShare.viewing ? 'bg-white/6 text-lu-muted hover:bg-white/10' : 'bg-lu-tint text-lu-accent hover:bg-lu-accent/20')}
+        >
+          <MonitorPlay size={16} />
+          <span className="hidden md:inline">{screenShare.viewing ? t('Parar de assistir') : t('Ao vivo')}</span>
+        </button>
+      )}
 
       {connected && environment !== 'discord' && (
         <div ref={shareRef} className="relative">
@@ -191,11 +215,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
         <button
           id="btn-dock-leave"
           type="button"
-          onClick={() => {
-            if (window.confirm(t('Sair desta sala e voltar para a tela inicial?'))) {
-              onLeaveRoom();
-            }
-          }}
+          onClick={onLeaveRoom}
           className={cx(dockBtnBase, 'bg-[#dc2626] hover:bg-[#b91c1c] text-white font-semibold')}
         >
           <LogOut size={15} />

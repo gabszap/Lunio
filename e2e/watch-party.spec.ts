@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { SUBTITLES_URL, createRoom, joinRoom, newUser, openParticipants, state, submitName, togglePlay, trackHls, video, waitReady } from './helpers';
+import { SUBTITLES_URL, confirmRoomAction, createRoom, joinRoom, newUser, openParticipants, state, submitName, togglePlay, trackHls, video, waitReady } from './helpers';
 
 const pickPortugueseAudio = async (page: import('@playwright/test').Page) => {
   await page.getByRole('button', { name: 'Faixas de áudio' }).click();
@@ -252,6 +252,7 @@ test.describe('Watch Party', () => {
     // kick
     await openParticipants(host.page);
     await host.page.getByRole('button', { name: 'Expulsar da sala' }).click();
+    await confirmRoomAction(host.page, 'Expulsar');
     await expect(guest.page).not.toHaveURL(/room=/, { timeout: 15_000 });
     await expect(guest.page.locator('video')).toHaveCount(0);
 
@@ -262,6 +263,7 @@ test.describe('Watch Party', () => {
     // ban
     await openParticipants(host.page);
     await host.page.getByRole('button', { name: 'Banir da sala' }).click();
+    await confirmRoomAction(host.page, 'Banir');
     await expect(guest.page).not.toHaveURL(/room=/, { timeout: 15_000 });
 
     // o Host vê a pessoa na lista de banidos e pode desbanir
@@ -310,6 +312,7 @@ test('banido não consegue voltar abrindo o link de novo (nem em outra aba)', as
   await joinRoom(guest.page, code, 'Bia');
   await openParticipants(host.page);
   await host.page.getByRole('button', { name: 'Banir da sala' }).click();
+  await confirmRoomAction(host.page, 'Banir');
   await expect(guest.page).not.toHaveURL(/room=/, { timeout: 15_000 });
   const secondTab = await guest.context.newPage();
   for (const page of [guest.page, secondTab]) {
@@ -333,6 +336,7 @@ test('a mesma pessoa em duas abas aparece nas duas e o ban derruba as duas', asy
   await openParticipants(host.page);
   await expect(host.page.getByRole('button', { name: 'Banir da sala' })).toHaveCount(2, { timeout: 15_000 });
   await host.page.getByRole('button', { name: 'Banir da sala' }).first().click();
+  await confirmRoomAction(host.page, 'Banir');
 
   await expect(guest.page).not.toHaveURL(/room=/, { timeout: 15_000 });
   await expect(secondTab).not.toHaveURL(/room=/, { timeout: 15_000 });

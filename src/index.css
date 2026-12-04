@@ -499,15 +499,70 @@ html.is-fullscreen .player-menu-panel {
   }
 }
 
-/* Enquanto a transmissão de tela cobre o vídeo da sala, a legenda do filme não aparece por cima da tela transmitida */
+/* Quando a live tem o foco, a miniatura do vídeo fica sem legendas. */
 .screen-covering canvas.JASSUB,
 .screen-covering .JASSUB,
 .screen-covering .vds-captions {
   visibility: hidden !important;
 }
 
+.lu-dual-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(8rem, 23%, 15rem);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.lu-dual-stage > [data-media-slot="primary"] {
+  grid-area: 1 / 1;
+}
+
+.lu-dual-stage > [data-media-slot="secondary"] {
+  grid-area: 1 / 2;
+  align-self: center;
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+
+@media (max-width: 639px) {
+  .lu-dual-stage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+  }
+
+  .lu-dual-stage > [data-media-slot="secondary"] {
+    grid-area: 2 / 1;
+    justify-self: end;
+    width: clamp(8rem, 38%, 12rem);
+  }
+}
+
 .lu-live-controls {
   transition: opacity 240ms ease, transform 240ms ease;
+}
+
+.lu-live-frame {
+  container-type: inline-size;
+}
+
+@container (max-width: 740px) {
+  .lu-host-switch-label {
+    display: none;
+  }
+}
+
+@container (max-width: 560px) {
+  .lu-host-stop-label,
+  .lu-host-stats {
+    display: none;
+  }
+}
+
+@container (max-width: 370px) {
+  .lu-host-viewers {
+    display: none;
+  }
 }
 
 .lu-live-controls[data-live-controls-hidden="true"]:not(:has(:focus-visible, [aria-expanded="true"])) {

@@ -878,9 +878,8 @@ class SyncManager implements ScreenSignals {
     });
   }
 
-  public emitMediaClear() {
-    const media = this.roomState?.media;
-    if (media && this.isRoomHost()) this.send({ type: 'media:clear', generation: media.generation });
+  public emitMediaClear(generation: number) {
+    if (this.isRoomHost()) this.send({ type: 'media:clear', generation });
   }
 
   public emitTransferHost(newHostId: string) {
