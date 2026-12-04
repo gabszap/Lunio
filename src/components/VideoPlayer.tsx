@@ -88,7 +88,7 @@ interface VideoPlayerProps {
   /** Estado ao vivo da sala (para renderizar Telas 2 e 4 sem vídeo). */
   roomState?: RoomState | null;
   onSelectMember?: (memberId: string) => void;
-  /** Dock (hover inferior) e barra lateral (overlay) renderizados dentro do elemento :fullscreen. */
+  /** Dock e barra lateral (overlay) renderizados dentro do elemento :fullscreen. */
   fullscreenDock?: React.ReactNode;
   fullscreenSidebar?: React.ReactNode;
 }
@@ -668,7 +668,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             onWaiting={playerEvents.onWaiting}
             onEnded={() => {
               // Fim do vídeo: o Host passa para o próximo da fila (os outros seguem o Host)
-              playNextInQueue();
+              if (roomState?.media && syncManager.canAutoAdvanceQueue(roomState.roomId, roomState.media.generation)) {
+                playNextInQueue();
+              }
             }}
             onError={playerEvents.onError}
             className={`w-full h-full aspect-${aspectMode} ${

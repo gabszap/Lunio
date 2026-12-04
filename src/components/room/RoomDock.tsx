@@ -14,7 +14,7 @@ export interface RoomDockProps {
   isHost: boolean;
   environment: 'discord' | 'web';
   roomCode: string;
-  /** Em tela cheia a dock fica recolhida fora da tela e sobe suavemente ao passar o mouse na borda inferior. */
+  /** Em tela cheia a barra fica dentro do palco. */
   isFullscreen?: boolean;
   onOpenMediaPicker: () => void;
   canRemoveVideo: boolean;
@@ -62,7 +62,6 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   }, []);
 
   const anyMenuOpen = shareOpen || screenOpen;
-  const revealDock = !isFullscreen || hovered || anyMenuOpen;
 
   const copyRoomLink = async (atSeconds?: number) => {
     const url = new URL(`/room/${roomCode}`, window.location.origin);
@@ -81,20 +80,16 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   const pill = (
     <div
       id="room-dock"
-      data-live-controls-hidden={!isFullscreen && !controlsVisible && !hovered && !anyMenuOpen}
+      data-live-controls-hidden={!controlsVisible && !hovered && !anyMenuOpen}
       onPointerEnter={(event) => {
-        if (!isFullscreen && event.pointerType !== 'touch') setHovered(true);
+        if (event.pointerType !== 'touch') setHovered(true);
       }}
-      onPointerLeave={() => {
-        if (!isFullscreen) setHovered(false);
-      }}
+      onPointerLeave={() => setHovered(false)}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       className={cx(
-        'inline-flex items-center gap-1.5 p-1.5 rounded-[14px] bg-lu-bg2/94 backdrop-blur-md border border-lu-border-strong shadow-[0_12px_32px_rgba(0,0,0,0.45)] max-w-full',
-        !isFullscreen && 'lu-live-controls',
-        isFullscreen && 'transition-all duration-200',
-        isFullscreen && (revealDock ? 'translate-y-0 opacity-100 pointer-events-auto' : 'translate-y-[calc(100%+20px)] opacity-0 pointer-events-none')
+        'lu-live-controls pointer-events-auto inline-flex items-center gap-1.5 p-1.5 rounded-[14px] bg-lu-bg2/94 border border-lu-border-strong shadow-[0_12px_32px_rgba(0,0,0,0.45)] max-w-full',
+        !isFullscreen && 'backdrop-blur-md'
       )}
     >
       <button
@@ -117,14 +112,15 @@ export const RoomDock: React.FC<RoomDockProps> = ({
           aria-label={t('Remover vídeo da sala')}
           title={t('Remover vídeo da sala')}
           onClick={() => {
-            const media = syncManager.getRoomState()?.media;
-            if (!media) return;
+            const state = syncManager.getRoomState();
+            const media = state?.media;
+            if (!state || !media) return;
             confirm({
               title: t('Remover o vídeo atual da sala?'),
               description: t('O vídeo será removido para todos na sala.'),
               action: t('Remover vídeo da sala'),
               danger: true,
-              onConfirm: () => syncManager.emitMediaClear(media.generation),
+              onConfirm: () => syncManager.emitMediaClear(state.roomId, media.generation),
             });
           }}
           className={cx(dockBtnBase, 'bg-white/6 text-lu-muted hover:bg-white/10 hover:text-lu-text')}
@@ -247,28 +243,13 @@ export const RoomDock: React.FC<RoomDockProps> = ({
     </div>
   );
 
-  if (isFullscreen) {
-    return (
-      <>
-        {!revealDock && (
-          <div
-            aria-hidden="true"
-            onMouseEnter={() => setHovered(true)}
-            className="fixed inset-x-0 bottom-0 h-2 z-40 pointer-events-auto"
-          />
-        )}
-        <div className="fixed inset-x-0 bottom-0 z-40 flex items-end justify-center pointer-events-none">
-          <div
-            onMouseEnter={() => setHovered(true)}
-            onMouseLeave={() => setHovered(false)}
-            className={cx('pb-3 px-2', revealDock ? 'pointer-events-auto' : 'pointer-events-none')}
-          >
-            {pill}
-          </div>
-        </div>
-      </>
-    );
-  }
-
-  return <div className="flex-none relative z-40 flex items-center justify-center">{pill}</div>;
+  return (
+    <div className={cx(
+      'flex items-center justify-center z-40',
+      isFullscreen ? 'fixed inset-x-0 px-2 pb-3 pointer-events-none' : 'flex-none relative',
+      isFullscreen && (screenShare.hasRoomMedia && !screenShare.liveFocused ? 'bottom-28 sm:bottom-20' : 'bottom-0')
+    )}>
+      {pill}
+    </div>
+  );
 };

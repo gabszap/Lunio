@@ -52,6 +52,7 @@ export function usePlayerShortcuts(a: {
         target.closest?.('[role="dialog"], [role="alertdialog"]')) {
         return;
       }
+      if (e.code === 'Space' && target.closest?.('button, [role="button"]')) return;
 
       if (!videoActive && e.code !== 'Escape' && e.code !== 'KeyF' && e.code !== 'KeyW') return;
 

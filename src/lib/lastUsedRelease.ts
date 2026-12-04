@@ -26,16 +26,17 @@ function loadReleases(): ReleaseEntry[] {
 }
 
 /** Identifica o arquivo dentro do addon, sem guardar títulos, tokens ou links. */
-async function releaseDigest(stream: StreamOption): Promise<string | null> {
+async function releaseDigest(stream: StreamOption, legacy = false): Promise<string | null> {
   const parsed = parseStreamIdentity(stream.url);
   const infoHash = stream.infoHash ?? parsed.infoHash;
   const fileIndex = stream.fileIndex ?? parsed.fileIndex;
   const filename = (stream.filename ?? parsed.filename)?.normalize('NFC').trim().toLowerCase();
+  if (legacy && (infoHash || stream.videoHash || !filename)) return null;
   const identity = infoHash
     ? ['torrent', infoHash, fileIndex ?? filename ?? null]
     : stream.videoHash
       ? ['video', stream.videoHash]
-      : filename
+      : legacy
         ? ['filename', filename]
         : ['url', buildMediaFingerprint({ url: stream.url })];
   try {
@@ -70,6 +71,12 @@ export async function findLastUsedRelease(target: StreamTarget, options: StreamO
   const key = contentKey(target);
   const saved = loadReleases().find(([id]) => id === key)?.[1];
   if (!saved) return null;
-  const digests = await Promise.all(options.map(releaseDigest));
-  return options[digests.indexOf(saved)]?.key ?? null;
+  const digests = await Promise.all(options.map((stream) => releaseDigest(stream)));
+  const index = digests.indexOf(saved);
+  if (index !== -1) return index === digests.lastIndexOf(saved) ? options[index].key : null;
+
+  // Releases gravados antes da mudança só podem ser recuperados se o nome apontar para uma única opção.
+  const legacyDigests = await Promise.all(options.map((stream) => releaseDigest(stream, true)));
+  const legacyIndex = legacyDigests.indexOf(saved);
+  return legacyIndex === legacyDigests.lastIndexOf(saved) ? options[legacyIndex]?.key ?? null : null;
 }

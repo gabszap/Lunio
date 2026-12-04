@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type BrowserContextOptions, type Page } from '@playwright/test';
 
 /** Vídeo servido pelo fixture (e2e/fixture-server.mjs): MKV de 2 min com 2 faixas de áudio. */
 export const FIXTURE_URL = 'http://127.0.0.1:3101/teste.mkv';
@@ -15,12 +15,12 @@ export function testClientHeaders(context: BrowserContext): Record<string, strin
   return clientHeadersByContext.get(context);
 }
 
-export async function newUser(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
+export async function newUser(browser: Browser, options?: BrowserContextOptions): Promise<{ context: BrowserContext; page: Page }> {
   // Cada usuário tem seu próprio IP na cota do servidor E2E, mesmo com todos os browsers no loopback.
   const suffix = randomBytes(8).toString('hex').match(/.{4}/g)!.join(':');
   const clientHeaders = { 'x-forwarded-for': `2001:db8::${suffix}` };
   const appOrigin = new URL(test.info().project.use.baseURL!).origin;
-  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options });
   clientHeadersByContext.set(context, clientHeaders);
   // O IP simulado só vai para a API do Lunio. Recursos externos têm suas próprias regras de CORS.
   await context.route((url) => url.origin === appOrigin && url.pathname.startsWith('/api/'), async (route) => {

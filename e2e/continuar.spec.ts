@@ -77,7 +77,7 @@ test.describe('Continuar assistindo', () => {
     await page.route(`http://127.0.0.1:${ADDON_PORT}/stream/series/**`, (route) => route.fulfill({
       headers: { 'access-control-allow-origin': '*' },
       json: { streams: [
-        { name: 'Outra fonte', title: 'Outro.1080p.H264.mkv', url: `${FIXTURE_URL}?variant=2` },
+        { name: 'Outra fonte', title: 'Outro.1080p.H264.mkv', url: `${FIXTURE_URL}?variant=2`, behaviorHints: { filename: 'Filme.1080p.H264.mkv' } },
         { name: 'Teste', title: 'Filme.1080p.H264.mkv', url: `${FIXTURE_URL}?token=${token}`, behaviorHints: { filename: 'Filme.1080p.H264.mkv' } },
       ] },
     }));

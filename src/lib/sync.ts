@@ -62,6 +62,7 @@ class SyncManager implements ScreenSignals {
   private pendingInitialSettings: RoomInitialSettings | undefined = undefined;
   private roomState: RoomState | null = null;
   private confirmedPlayback: { generation: number } | null = null;
+  private pendingMediaClear: number | null = null;
   /** Votação para pular o capítulo atual (null = nenhuma). Vem do servidor. */
   private skipVote: import('../types/sync').SkipVoteState | null = null;
   private skipVoteListeners = new Set<SkipVoteListener>();
@@ -215,6 +216,12 @@ class SyncManager implements ScreenSignals {
   public isRoomHost(): boolean {
     if (!this.currentRoomId || !this.roomState) return true; // Standalone isolado opera como Host próprio
     return this.roomState.hostId === this.user.id;
+  }
+
+  public canAutoAdvanceQueue(roomId: string, generation: number): boolean {
+    return this.isConnected && this.currentRoomId === roomId && this.isRoomHost() && this.roomState?.roomId === roomId &&
+      this.roomState.media?.generation === generation && this.confirmedPlayback?.generation === generation &&
+      this.pendingMediaClear !== generation;
   }
 
   public getStatus(): { isConnected: boolean; isConnecting: boolean; reconnecting: boolean; isHost: boolean; membersCount: number; roomId: string } {
@@ -394,6 +401,7 @@ class SyncManager implements ScreenSignals {
     this.isConnecting = false;
     this.stopHeartbeat();
     this.confirmedPlayback = null;
+    this.pendingMediaClear = null;
     syncDiagnostics?.resetConnection();
 
     if (this.reconnectTimer) {
@@ -502,6 +510,7 @@ class SyncManager implements ScreenSignals {
     const hadScreen = Boolean(this.roomState?.screen);
     this.roomState = null;
     this.confirmedPlayback = null;
+    this.pendingMediaClear = null;
     syncDiagnostics?.resetConnection();
     syncDiagnostics?.resetMedia();
     this.screenKeys = [];
@@ -524,16 +533,18 @@ class SyncManager implements ScreenSignals {
     this.notifyState();
   }
 
-  private send(msg: ClientMessage) {
+  private send(msg: ClientMessage): boolean {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify(msg));
+        return true;
       } catch (err) {
         logger.warn('[Sala] Erro ao enviar para o servidor:', err);
       }
     } else if (this.isConnecting || (this.ws && this.ws.readyState === WebSocket.CONNECTING)) {
       this.messageQueue.push(msg);
     }
+    return false;
   }
 
   private handleMessage(rawData: any) {
@@ -572,6 +583,9 @@ class SyncManager implements ScreenSignals {
           syncDiagnostics?.resetMedia();
         }
         const generation = msg.state.media?.generation;
+        if (switchedRoom || generation !== this.pendingMediaClear || msg.state.hostId !== this.user.id) {
+          this.pendingMediaClear = null;
+        }
         if (generation === undefined) {
           this.confirmedPlayback = null;
         } else if (this.roomState?.roomId !== msg.state.roomId || this.confirmedPlayback?.generation !== generation) {
@@ -878,8 +892,9 @@ class SyncManager implements ScreenSignals {
     });
   }
 
-  public emitMediaClear(generation: number) {
-    if (this.isRoomHost()) this.send({ type: 'media:clear', generation });
+  public emitMediaClear(roomId: string, generation: number) {
+    if (!this.canAutoAdvanceQueue(roomId, generation)) return;
+    if (this.send({ type: 'media:clear', generation })) this.pendingMediaClear = generation;
   }
 
   public emitTransferHost(newHostId: string) {
