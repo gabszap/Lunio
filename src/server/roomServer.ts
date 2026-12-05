@@ -147,6 +147,8 @@ export const baseUserId = (id: string) => id.replace(/_tab\d{4}$/, '');
 
 /** Quanto tempo uma sala sem ninguém continua existindo (dá tempo de recarregar a página e voltar). */
 const EMPTY_ROOM_TTL_MS = 30 * 1000;
+// O join de um reload pode chegar antes do evento close do socket anterior.
+const SCREEN_RELOAD_CLOSE_WAIT_MS = 1_000;
 const SCREEN_CAPTURE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 /** O atraso de um membro só reenvia a lista de membros quando muda tanto assim, e no máximo com este intervalo. */
 const BEHIND_CHANGE_MS = 1000;
@@ -734,6 +736,15 @@ export class RoomManager {
     return isExistingHost || isAlreadyMember;
   }
 
+  private returningScreenPublisherId(room: RoomInternal, userId: string, accessToken?: string): string | undefined {
+    if (!room.screen) return undefined;
+    const token = verifyToken(accessToken);
+    if (token?.k === 'room' && token.r === room.roomId && token.u === room.screen.info.hostId &&
+        (token.u === userId || baseUserId(token.u) === userId)) {
+      return token.u;
+    }
+  }
+
   private sanitizeInitialSettings(initialSettings?: RoomInitialSettings): {
     name?: string;
     visibility: RoomVisibility;
@@ -768,6 +779,13 @@ export class RoomManager {
     initialSettings?: RoomInitialSettings,
     resumeScreenCaptureId?: string,
   ): void | Promise<void> {
+    if (this.socketQueues.has(ws)) {
+      return this.enqueueSocketOp(ws, async () => {
+        if (ws.readyState === WebSocket.OPEN) {
+          await this.runJoin(ws, roomId, user, password, accessToken, initialSettings, resumeScreenCaptureId, true);
+        }
+      });
+    }
     return this.runJoin(ws, roomId, user, password, accessToken, initialSettings, resumeScreenCaptureId, false);
   }
 
@@ -779,7 +797,8 @@ export class RoomManager {
     accessToken: string | undefined,
     initialSettings: RoomInitialSettings | undefined,
     resumeScreenCaptureId: string | undefined,
-    alreadyQueued: boolean
+    alreadyQueued: boolean,
+    waitedForPublisherClose = false,
   ): void | Promise<void> {
     // Se há uma criação com senha em andamento para esta sala, aguarda concluir para evitar corrida durante o scrypt
     if (this.pendingCreations.has(roomId)) {
@@ -788,7 +807,7 @@ export class RoomManager {
           await this.pendingCreations.get(roomId)!.catch(() => {});
         }
         if (ws.readyState !== WebSocket.OPEN) return;
-        await this.runJoin(ws, roomId, user, password, accessToken, initialSettings, resumeScreenCaptureId, true);
+        await this.runJoin(ws, roomId, user, password, accessToken, initialSettings, resumeScreenCaptureId, true, waitedForPublisherClose);
       };
       return alreadyQueued ? waitAndRetry() : this.enqueueSocketOp(ws, waitAndRetry);
     }
@@ -810,6 +829,22 @@ export class RoomManager {
     }
 
     if (existing) {
+      if (!prevSession && !waitedForPublisherClose && resumeScreenCaptureId === undefined) {
+        const publisherId = this.returningScreenPublisherId(existing, user.id, accessToken);
+        const previousSocket = publisherId && [...existing.clients].find(
+          ([socket, session]) => socket.readyState === WebSocket.OPEN && session.userId === publisherId,
+        )?.[0];
+        if (previousSocket) {
+          const retryAfterClose = async () => {
+            await this.waitForPublisherClose(previousSocket, ws);
+            if (ws.readyState === WebSocket.OPEN) {
+              await this.runJoin(ws, roomId, user, password, accessToken, initialSettings, resumeScreenCaptureId, true, true);
+            }
+          };
+          return alreadyQueued ? retryAfterClose() : this.enqueueSocketOp(ws, retryAfterClose);
+        }
+      }
+
       // Sala existente: ignora initialSettings por completo.
       // 2. Token assinado válido libera reconexão mesmo em sala trancada ou com senha
       const hasAccessGate = existing.locked || (existing.visibility === 'private' && Boolean(existing.passwordHash));
@@ -903,6 +938,21 @@ export class RoomManager {
     this.completeJoin(ws, roomId, user, { name, visibility });
   }
 
+  private waitForPublisherClose(publisher: WebSocket, incoming: WebSocket): Promise<void> {
+    if (publisher.readyState !== WebSocket.OPEN || incoming.readyState !== WebSocket.OPEN) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        publisher.off('close', finish);
+        incoming.off('close', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, SCREEN_RELOAD_CLOSE_WAIT_MS);
+      publisher.once('close', finish);
+      incoming.once('close', finish);
+    });
+  }
+
   private completeJoin(
     ws: WebSocket,
     roomId: string,
@@ -929,10 +979,7 @@ export class RoomManager {
 
     // Recupere o ID efetivo do publicador antes de decidir se é outra aba ou uma reconexão.
     const screen = room.screen;
-    const token = screen ? verifyToken(reconnect?.accessToken) : null;
-    const returningPublisherId =
-      token?.k === 'room' && token.r === roomId && token.u === screen?.info.hostId &&
-      (token.u === user.id || baseUserId(token.u) === user.id) ? token.u : undefined;
+    const returningPublisherId = this.returningScreenPublisherId(room, user.id, reconnect?.accessToken);
     if (returningPublisherId) user.id = returningPublisherId;
     const sameLiveCapture =
       Boolean(returningPublisherId) && screen?.info.live && screen.captureId === reconnect?.resumeScreenCaptureId;

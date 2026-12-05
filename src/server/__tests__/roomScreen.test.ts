@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket } from 'ws';
 import { RoomManager } from '../roomServer';
@@ -21,7 +22,7 @@ class MemoryStore implements RoomStore {
   }
 }
 
-class FakeSocket {
+class FakeSocket extends EventEmitter {
   readyState = 1;
   sent: any[] = [];
   send(data: string) {
@@ -29,6 +30,7 @@ class FakeSocket {
   }
   close() {
     this.readyState = 3;
+    this.emit('close');
   }
   of(type: string) {
     return this.sent.filter((m) => m.type === type);
@@ -422,6 +424,54 @@ describe('transmissão de tela: reconexão do Host', () => {
     vi.advanceTimersByTime(30_000);
     expect(viewer.of('screen:state')).toEqual([{ type: 'screen:state', screen: null }]);
     expect(rm.isHostMember('TELA', 'host')).toBe(true);
+  });
+
+  it('preserva o Host quando o join do reload chega antes do close do socket anterior', async () => {
+    const { host, viewers: [viewer] } = streamingRoom(1);
+    host.on('close', () => rm.handleLeave(asWs(host)));
+    const reload = new FakeSocket();
+
+    const joined = send(reload, {
+      type: 'room:join',
+      roomId: 'TELA',
+      accessToken: issueRoomToken('TELA', 'host'),
+      user: { id: 'host', username: 'host' },
+    });
+    expect(host.readyState).toBe(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.listenerCount('close')).toBe(2);
+    expect(reload.of('room:state')).toHaveLength(0);
+    expect(viewer.of('screen:state')).toHaveLength(0);
+
+    host.close();
+    await joined;
+    expect(reload.last('room:state')).toMatchObject({
+      assignedUserId: 'host',
+      state: { hostId: 'host', screen: null },
+    });
+    expect(viewer.of('screen:state')).toEqual([{ type: 'screen:state', screen: null }]);
+    vi.advanceTimersByTime(30_000);
+    expect(rm.isHostMember('TELA', 'host')).toBe(true);
+  });
+
+  it('uma segunda aba com o mesmo token não derruba um publicador cujo socket continua aberto', async () => {
+    const { host, viewers: [viewer] } = streamingRoom(1);
+    const tab = new FakeSocket();
+
+    const joined = send(tab, {
+      type: 'room:join',
+      roomId: 'TELA',
+      accessToken: issueRoomToken('TELA', 'host'),
+      user: { id: 'host', username: 'host' },
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await joined;
+
+    expect(tab.last('room:state').assignedUserId).not.toBe('host');
+    expect(tab.last('room:state').state).toMatchObject({ hostId: 'host', screen: { live: true } });
+    expect(host.readyState).toBe(1);
+    expect(viewer.of('screen:state')).toHaveLength(0);
+    expect(host.listenerCount('close')).toBe(0);
   });
 
   it.each([1, 2, 3])('preserva a captura ao substituir o socket registrado no estado %i', (readyState) => {
