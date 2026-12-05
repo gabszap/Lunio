@@ -34,10 +34,14 @@ class FakeWebSocket {
   }
 }
 
+let page: EventTarget & { hidden: boolean };
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   vi.stubGlobal('WebSocket', FakeWebSocket);
   vi.stubGlobal('window', { parent: undefined, location: { protocol: 'https:', host: 'lunio.test', hostname: 'lunio.test', search: '' }, addEventListener: () => {}, removeEventListener: () => {} });
+  page = Object.assign(new EventTarget(), { hidden: false, documentElement: { lang: '' } });
+  vi.stubGlobal('document', page);
   vi.resetModules();
 });
 afterEach(() => {
@@ -68,8 +72,40 @@ describe('aviso de reconexão', () => {
     FakeWebSocket.last.open();
     expect(syncManager.getStatus().reconnecting).toBe(false);
 
-    FakeWebSocket.last.drop(4002); // banido: não tenta voltar
+    const banned = FakeWebSocket.last;
+    banned.drop(4002);
+    page.dispatchEvent(new Event('visibilitychange'));
     expect(syncManager.getStatus().reconnecting).toBe(false);
+    expect(FakeWebSocket.last).toBe(banned);
+  });
+
+  it('retoma a conexão assim que o participante volta à guia', async () => {
+    const { syncManager } = await import('./sync');
+    syncManager.connect('SALA');
+    const before = FakeWebSocket.last;
+    before.open();
+    const playback = { playing: true, position: 10, rate: 1, updatedAt: Date.now() };
+    receivePlayback(before, playback);
+
+    page.hidden = true;
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(before.readyState).toBe(FakeWebSocket.OPEN);
+
+    before.drop();
+    vi.setSystemTime(Date.now() + 5000); // a guia suspensa não executa timers
+    expect(FakeWebSocket.last).toBe(before);
+    expect(syncManager.getStatus()).toMatchObject({ reconnecting: true, roomId: 'SALA' });
+
+    page.hidden = false;
+    page.dispatchEvent(new Event('visibilitychange'));
+    const after = FakeWebSocket.last;
+    expect(after).not.toBe(before);
+    after.open();
+    expect(JSON.parse(after.sent[0])).toMatchObject({ type: 'room:join', roomId: 'SALA' });
+    receivePlayback(after, { ...playback, position: 42, updatedAt: Date.now() });
+    expect(syncManager.getExpectedPosition()).toBe(42);
+    vi.advanceTimersByTime(1000);
+    expect(FakeWebSocket.last).toBe(after);
   });
 
   it('usa backoff, volta à sala e usa a posição nova com o relógio reiniciado', async () => {

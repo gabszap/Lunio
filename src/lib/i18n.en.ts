@@ -497,6 +497,7 @@ export const EN: Record<string, string> = {
   "Já existe uma transmissão nesta sala.": "There is already a broadcast in this room.",
   "Há transmissões demais no momento. Tente de novo em instantes.": "Too many broadcasts right now. Try again shortly.",
   "Qualidade de transmissão inválida.": "Invalid broadcast quality.",
+  "Identificador de captura inválido.": "Invalid capture identifier.",
   "O servidor não confirmou a transmissão.": "The server did not confirm the broadcast.",
   "Você cancelou a seleção da tela.": "You cancelled the screen selection.",
   "Não foi possível iniciar a transmissão.": "Could not start the broadcast.",

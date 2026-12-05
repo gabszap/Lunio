@@ -192,27 +192,35 @@ describe('entrar e sair', () => {
     expect(host.of('chat:message').some((m) => m.message.text.includes('Bia entrou na sala'))).toBe(true);
   });
 
-  it('quem sai de vez some da lista depois da tolerância de 4 s e é anunciado', () => {
+  it('quem sai de vez some da lista depois da tolerância de 30 s e é anunciado', () => {
     const host = connect('SALA1', 'u1');
     const guest = connect('SALA1', 'u2', 'Bia');
     host.clear();
     rm.handleLeave(asWs(guest));
     // durante a tolerância ainda é considerado membro (recarregar a página não derruba ninguém)
     expect(rm.isMember('SALA1', 'u2')).toBe(true);
-    vi.advanceTimersByTime(4000);
+    vi.advanceTimersByTime(30_000);
     expect(rm.isMember('SALA1', 'u2')).toBe(false);
     expect(host.of('chat:message').some((m) => m.message.text.includes('Bia saiu da sala'))).toBe(true);
     expect(host.last('members:update').members.map((m: any) => m.id)).toEqual(['u1']);
   });
 
-  it('voltar dentro dos 4 s é reconexão silenciosa (sem "saiu"/"entrou")', () => {
+  it('sair pelo comando room:leave libera a função de Host imediatamente', () => {
+    const host = connect('SALA1', 'u1');
+    connect('SALA1', 'u2');
+    send(host, { type: 'room:leave' });
+    expect(rm.isMember('SALA1', 'u1')).toBe(false);
+    expect(stateOf('SALA1').hostId).toBe('u2');
+  });
+
+  it('voltar dentro dos 30 s é reconexão silenciosa (sem "saiu"/"entrou")', () => {
     const host = connect('SALA1', 'u1');
     const guest = connect('SALA1', 'u2', 'Bia');
     rm.handleLeave(asWs(guest));
     host.clear();
-    vi.advanceTimersByTime(2000);
-    connect('SALA1', 'u2', 'Bia');
     vi.advanceTimersByTime(10_000);
+    connect('SALA1', 'u2', 'Bia');
+    vi.advanceTimersByTime(30_000);
     expect(host.of('chat:message').filter((m) => /saiu|entrou/.test(m.message.text))).toHaveLength(0);
     expect(rm.isMember('SALA1', 'u2')).toBe(true);
   });
@@ -366,11 +374,29 @@ describe('passar o Host', () => {
     expect(stateOf('SALA1').hostId).toBe('u1');
   });
 
+  it('mantém o Host durante uma queda curta, mesmo quando chega outro participante', () => {
+    const host = connect('SALA1', 'u1');
+    connect('SALA1', 'u2');
+    rm.handleLeave(asWs(host));
+    vi.advanceTimersByTime(10_000);
+
+    const guest = connect('SALA1', 'u3');
+    expect(guest.last('room:state').state.hostId).toBe('u1');
+
+    const returned = connect('SALA1', 'u1');
+    expect(returned.last('room:state')).toMatchObject({
+      assignedUserId: 'u1',
+      state: { hostId: 'u1' },
+    });
+    vi.advanceTimersByTime(30_000);
+    expect(stateOf('SALA1').hostId).toBe('u1');
+  });
+
   it('se o Host sai de vez, o próximo vira Host', () => {
     const host = connect('SALA1', 'u1');
     connect('SALA1', 'u2');
     rm.handleLeave(asWs(host));
-    vi.advanceTimersByTime(4000);
+    vi.advanceTimersByTime(30_000);
     expect(stateOf('SALA1').hostId).toBe('u2');
   });
 });
@@ -465,11 +491,9 @@ describe('sala vazia e nomes', () => {
     const host = connect('SALA1', 'u1');
     expect(rm.getRoomInfo('SALA1')).toMatchObject({ exists: true, closed: false });
     rm.handleLeave(asWs(host));
-    vi.advanceTimersByTime(4000); // tolerância de reconexão
+    vi.advanceTimersByTime(29_999);
     expect(rm.getRoomInfo('SALA1').exists).toBe(true);
-    vi.advanceTimersByTime(29_000);
-    expect(rm.getRoomInfo('SALA1').exists).toBe(true);
-    vi.advanceTimersByTime(1500);
+    vi.advanceTimersByTime(1);
     expect(rm.getRoomInfo('SALA1')).toMatchObject({ exists: false, closed: true });
     expect(rm.getClosedAt('SALA1')).toBeTypeOf('number');
     expect(rm.isRoomActive('SALA1')).toBe(false);
@@ -478,7 +502,7 @@ describe('sala vazia e nomes', () => {
   it('entrar de novo antes dos 30 s cancela o encerramento', () => {
     const host = connect('SALA1', 'u1');
     rm.handleLeave(asWs(host));
-    vi.advanceTimersByTime(4000 + 20_000);
+    vi.advanceTimersByTime(24_000);
     connect('SALA1', 'u1');
     vi.advanceTimersByTime(60_000);
     expect(rm.getRoomInfo('SALA1')).toMatchObject({ exists: true, closed: false });

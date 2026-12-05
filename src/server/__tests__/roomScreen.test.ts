@@ -1,8 +1,10 @@
+import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket } from 'ws';
 import { RoomManager } from '../roomServer';
 import type { PersistedRoom, RoomStore } from '../roomStore';
 import { config } from '../config';
+import { issueRoomToken } from '../access';
 import { getScreenUsage, resetScreenUsageForTests } from '../screenUsage';
 
 vi.mock('../media/resolver', () => ({ warmUpMedia: vi.fn() }));
@@ -20,7 +22,7 @@ class MemoryStore implements RoomStore {
   }
 }
 
-class FakeSocket {
+class FakeSocket extends EventEmitter {
   readyState = 1;
   sent: any[] = [];
   send(data: string) {
@@ -28,6 +30,7 @@ class FakeSocket {
   }
   close() {
     this.readyState = 3;
+    this.emit('close');
   }
   of(type: string) {
     return this.sent.filter((m) => m.type === type);
@@ -45,9 +48,12 @@ let rm: RoomManager;
 let store: MemoryStore;
 const original = { ...config.screenShare };
 
-const connect = (roomId: string, id: string) => {
+const CAPTURE = '94ca9025-d329-422a-a15d-2d4cdf8051ec';
+const ANOTHER_CAPTURE = '3ec4d681-704c-4157-80c3-4482ed428441';
+
+const connect = (roomId: string, id: string, reconnect?: { accessToken?: string; resumeScreenCaptureId?: string }) => {
   const s = new FakeSocket();
-  rm.handleClientMessage(asWs(s), JSON.stringify({ type: 'room:join', roomId, user: { id, username: id } }));
+  rm.handleClientMessage(asWs(s), JSON.stringify({ type: 'room:join', roomId, user: { id, username: id }, ...reconnect }));
   return s;
 };
 const send = (s: FakeSocket, msg: object) => rm.handleClientMessage(asWs(s), JSON.stringify(msg));
@@ -78,7 +84,7 @@ afterEach(() => {
 describe('transmissão de tela: iniciar, ao vivo, parar', () => {
   it('o Host inicia: todos recebem o estado e o room:state seguinte o traz', () => {
     const { host, viewers, all } = room(2);
-    send(host, { type: 'screen:start', quality: '720p60' });
+    send(host, { type: 'screen:start', quality: '720p60', captureId: CAPTURE });
     for (const s of all) {
       expect(s.last('screen:state').screen).toMatchObject({ quality: '720p60', live: false, hostId: 'host' });
     }
@@ -90,25 +96,34 @@ describe('transmissão de tela: iniciar, ao vivo, parar', () => {
     const { host } = room(1);
     send(host, { type: 'media:set', media: { url: 'https://exemplo.test/a.mkv', title: 'Ep', duration: 100 } });
     const before = JSON.stringify(rm.getRoomState(rm.getOrCreateRoom('TELA')).media);
-    send(host, { type: 'screen:start', quality: '1080p60' });
+    send(host, { type: 'screen:start', quality: '1080p60', captureId: CAPTURE });
     const state = rm.getRoomState(rm.getOrCreateRoom('TELA'));
     expect(JSON.stringify(state.media)).toBe(before);
     expect(state.media).not.toBeNull();
   });
 
+  it('recusa iniciar com um identificador de captura ausente ou inválido', () => {
+    const { host } = room(0);
+    for (const captureId of [undefined, 1, 'inválido', CAPTURE + '\n']) {
+      send(host, { type: 'screen:start', quality: '720p30', captureId });
+      expect(host.last('error')).toMatchObject({ code: 'screen_bad_capture' });
+      expect(rm.getScreen('TELA')).toBeNull();
+    }
+  });
+
   it('segundo screen:start com a transmissão ativa dá screen_active e mantém o caminho', () => {
     const { host } = room(1);
-    send(host, { type: 'screen:start', quality: '720p30' });
+    send(host, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
     const path = rm.getScreen('TELA')!.path;
     host.clear();
-    send(host, { type: 'screen:start', quality: '1080p60' });
+    send(host, { type: 'screen:start', quality: '1080p60', captureId: CAPTURE });
     expect(host.last('error').code).toBe('screen_active');
     expect(rm.getScreen('TELA')!.path).toBe(path);
   });
 
   it('qualidade fora da tabela ou ausente dá screen_bad_quality e não cria nada', () => {
     const { host } = room(0);
-    send(host, { type: 'screen:start', quality: '1440p60' });
+    send(host, { type: 'screen:start', quality: '1440p60', captureId: CAPTURE });
     expect(host.last('error').code).toBe('screen_bad_quality');
     host.clear();
     send(host, { type: 'screen:start' });
@@ -119,15 +134,15 @@ describe('transmissão de tela: iniciar, ao vivo, parar', () => {
   it('com a flag desligada dá screen_disabled', () => {
     config.screenShare.enabled = false;
     const { host } = room(0);
-    send(host, { type: 'screen:start', quality: '720p30' });
+    send(host, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
     expect(host.last('error').code).toBe('screen_disabled');
     expect(rm.getScreen('TELA')).toBeNull();
   });
 
   it('respeita o limite de transmissões simultâneas (screen_busy)', () => {
-    for (const id of ['A', 'B']) send(room(0, id).host, { type: 'screen:start', quality: '720p30' });
+    for (const id of ['A', 'B']) send(room(0, id).host, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
     const third = room(0, 'C').host;
-    send(third, { type: 'screen:start', quality: '720p30' });
+    send(third, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
     expect(third.last('error').code).toBe('screen_busy');
     expect(rm.getScreen('C')).toBeNull();
   });
@@ -138,7 +153,7 @@ describe('transmissão de tela: iniciar, ao vivo, parar', () => {
     expect(rm.getScreen('TELA')).toBeNull();
     expect(viewers[0].of('screen:state')).toHaveLength(0);
 
-    send(host, { type: 'screen:start', quality: '1080p60' });
+    send(host, { type: 'screen:start', quality: '1080p60', captureId: CAPTURE });
     expect(rm.getScreenStats().live).toBe(0);
     send(host, { type: 'screen:live' });
     expect(rm.getScreen('TELA')!.live).toBe(true);
@@ -148,11 +163,11 @@ describe('transmissão de tela: iniciar, ao vivo, parar', () => {
 
   it('quem não é Host não inicia, não marca ao vivo e não para (nada vaza)', () => {
     const { host, viewers: [guest, other] } = room(2);
-    send(guest, { type: 'screen:start', quality: '720p30' });
+    send(guest, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
     expect(rm.getScreen('TELA')).toBeNull();
     for (const s of [host, guest, other]) expect(s.of('screen:state')).toHaveLength(0);
 
-    send(host, { type: 'screen:start', quality: '720p30' });
+    send(host, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
     for (const s of [host, guest, other]) s.clear();
     send(guest, { type: 'screen:live' });
     send(guest, { type: 'screen:stop' });
@@ -162,7 +177,7 @@ describe('transmissão de tela: iniciar, ao vivo, parar', () => {
 
   it('screen:stop encerra para todos e endScreen é idempotente', () => {
     const { host, viewers, all } = room(2);
-    send(host, { type: 'screen:start', quality: '720p30' });
+    send(host, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
     send(host, { type: 'screen:live' });
     for (const s of all) s.clear();
     send(host, { type: 'screen:stop' });
@@ -177,14 +192,14 @@ describe('transmissão de tela: iniciar, ao vivo, parar', () => {
 
   it('quem entra depois recebe o room:state já com a transmissão', () => {
     const { host } = room(0);
-    send(host, { type: 'screen:start', quality: '2160p30' });
+    send(host, { type: 'screen:start', quality: '2160p30', captureId: CAPTURE });
     const late = connect('TELA', 'late');
     expect(late.last('room:state').state.screen).toMatchObject({ quality: '2160p30' });
   });
 
   it('a transmissão não vai para o que o Redis guarda', async () => {
     const { host } = room(0);
-    send(host, { type: 'screen:start', quality: '720p30' });
+    send(host, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
     send(host, { type: 'media:set', media: { url: 'https://exemplo.test/a.mkv', title: 'Ep', duration: 100 } });
     await vi.advanceTimersByTimeAsync(1000);
     const saved = store.rooms.get('TELA');
@@ -201,7 +216,7 @@ describe('transmissão de tela: chave, rotação e fim automático', () => {
   /** Sala com a transmissão já iniciada e a época 1 enviada pelo Host. */
   function streaming(guests: number) {
     const r = room(guests);
-    send(r.host, { type: 'screen:start', quality: '1080p60' });
+    send(r.host, { type: 'screen:start', quality: '1080p60', captureId: CAPTURE });
     send(r.host, { type: 'screen:key', epoch: 1, key: KEY });
     for (const s of r.all) s.clear();
     return r;
@@ -209,7 +224,7 @@ describe('transmissão de tela: chave, rotação e fim automático', () => {
 
   it('repassa a chave aos espectadores e não devolve ao Host', () => {
     const { host, viewers } = room(2);
-    send(host, { type: 'screen:start', quality: '1080p60' });
+    send(host, { type: 'screen:start', quality: '1080p60', captureId: CAPTURE });
     send(host, { type: 'screen:key', epoch: 1, key: KEY });
     for (const v of viewers) expect(v.last('screen:key')).toEqual({ type: 'screen:key', epoch: 1, key: KEY });
     expect(host.of('screen:key')).toHaveLength(0);
@@ -218,16 +233,18 @@ describe('transmissão de tela: chave, rotação e fim automático', () => {
   it('a chave não aparece em room:state, screen:state nem no console', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { host, viewers, all } = room(1);
-    send(host, { type: 'screen:start', quality: '1080p60' });
+    send(host, { type: 'screen:start', quality: '1080p60', captureId: CAPTURE });
     send(host, { type: 'screen:key', epoch: 1, key: KEY });
     send(host, { type: 'screen:live' });
     connect('TELA', 'late');
     const states = all.flatMap((s) => [...s.of('room:state'), ...s.of('screen:state')]);
     expect(states.length).toBeGreaterThan(0);
     expect(JSON.stringify(states)).not.toContain(KEY);
+    expect(JSON.stringify(states)).not.toContain(CAPTURE);
     expect(JSON.stringify(rm.getRoomState(rm.getOrCreateRoom('TELA')))).not.toContain(KEY);
     const logged = [console.log, console.warn, console.error].flatMap((fn) => vi.mocked(fn).mock.calls);
     expect(JSON.stringify(logged)).not.toContain(KEY);
+    expect(JSON.stringify(logged)).not.toContain(CAPTURE);
     expect(viewers[0].last('screen:key').key).toBe(KEY); // o canal certo continua funcionando
   });
 
@@ -237,8 +254,13 @@ describe('transmissão de tela: chave, rotação e fim automático', () => {
     expect(late.last('screen:key')).toEqual({ type: 'screen:key', epoch: 1, key: KEY });
     expect(late.sent.findIndex((m) => m.type === 'screen:key')).toBeGreaterThan(late.sent.findIndex((m) => m.type === 'room:state'));
 
+    send(host, { type: 'screen:live' });
     rm.handleLeave(asWs(host));
-    const back = connect('TELA', 'host');
+    const back = connect('TELA', 'host', {
+      accessToken: issueRoomToken('TELA', 'host'),
+      resumeScreenCaptureId: CAPTURE,
+    });
+    expect(back.last('room:state').state.screen).toMatchObject({ live: true });
     expect(back.of('screen:key')).toHaveLength(0);
   });
 
@@ -312,7 +334,7 @@ describe('transmissão de tela: chave, rotação e fim automático', () => {
     send(host, { type: 'screen:live' });
     expect(rm.getScreenStats().live).toBe(1);
     rm.handleLeave(asWs(host));
-    vi.advanceTimersByTime(4000);
+    vi.advanceTimersByTime(30_000);
     expect(a.last('screen:state').screen).toBeNull();
     expect(rm.getScreenStats().live).toBe(0);
   });
@@ -322,7 +344,7 @@ describe('transmissão de tela: chave, rotação e fim automático', () => {
     send(a, { type: 'room:leave' });
     vi.advanceTimersByTime(4000); // pedido de rotação agendado (500 ms)
     rm.handleLeave(asWs(host));
-    vi.advanceTimersByTime(4000 + 30_000 + 1000);
+    vi.advanceTimersByTime(30_000);
     expect(rm.getScreen('TELA')).toBeNull();
     expect(rm.getRoomInfo('TELA').exists).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
@@ -332,7 +354,7 @@ describe('transmissão de tela: chave, rotação e fim automático', () => {
 describe('transmissão de tela: medidor de uso', () => {
   it('conta o que o Host relata (delta) vezes os espectadores presentes', () => {
     const { host } = room(2);
-    send(host, { type: 'screen:start', quality: '1080p60' });
+    send(host, { type: 'screen:start', quality: '1080p60', captureId: CAPTURE });
     send(host, { type: 'screen:usage', bytes: 400 });
     expect(getScreenUsage()).toMatchObject({ hostBytes: 400, estimatedEgressBytes: 800 });
     send(host, { type: 'screen:usage', bytes: 1000 });
@@ -341,7 +363,7 @@ describe('transmissão de tela: medidor de uso', () => {
 
   it('ignora contador que volta atrás, valor absurdo, lixo e quem não é o Host', () => {
     const { host, viewers: [a] } = room(2);
-    send(host, { type: 'screen:start', quality: '1080p60' });
+    send(host, { type: 'screen:start', quality: '1080p60', captureId: CAPTURE });
     send(host, { type: 'screen:usage', bytes: 1000 });
     send(host, { type: 'screen:usage', bytes: 500 });
     send(host, { type: 'screen:usage', bytes: 1e15 });
@@ -360,30 +382,213 @@ describe('transmissão de tela: medidor de uso', () => {
   });
 });
 
-describe('transmissão de tela: Host que perde a liderança na graça de 4 s', () => {
-  it('quem assume a liderança encerra a transmissão e o Host antigo não publica mais', () => {
+describe('transmissão de tela: reconexão do Host', () => {
+  it('mantém a transmissão quando alguém entra antes de o Host reconectar', () => {
     const { host, viewers: [a] } = room(1);
-    send(host, { type: 'screen:start', quality: '1080p60' });
+    send(host, { type: 'screen:start', quality: '1080p60', captureId: CAPTURE });
     send(host, { type: 'screen:live' });
     a.clear();
 
-    rm.handleLeave(asWs(host)); // o Host cai (recarregou a página)
-    connect('TELA', 'late'); // alguém entra na graça e vira Host
-    expect(rm.getRoomState(rm.getOrCreateRoom('TELA')).hostId).toBe('late');
-    const back = connect('TELA', 'host'); // o Host antigo volta antes dos 4 s
+    rm.handleLeave(asWs(host));
+    vi.advanceTimersByTime(10_000);
+    const late = connect('TELA', 'late');
+    expect(late.last('room:state').state.hostId).toBe('host');
+    const back = connect('TELA', 'host', {
+      accessToken: issueRoomToken('TELA', 'host'),
+      resumeScreenCaptureId: CAPTURE,
+    });
 
-    expect(rm.getScreen('TELA')).toBeNull();
-    expect(a.last('screen:state').screen).toBeNull();
-    expect(rm.isScreenBroadcaster('TELA', 'host')).toBe(false);
+    expect(rm.isScreenBroadcaster('TELA', 'host')).toBe(true);
+    expect(back.last('room:state').state.screen).toMatchObject({ hostId: 'host' });
+    expect(a.of('screen:state')).toHaveLength(0);
+    expect(rm.getScreenStats().live).toBe(1);
+  });
+
+  it.each([
+    ['sem identificador depois da queda', undefined, true],
+    ['com outro identificador depois da queda', ANOTHER_CAPTURE, true],
+    ['sem identificador com o socket antigo ainda registrado', undefined, false],
+    ['com outro identificador com o socket antigo ainda registrado', ANOTHER_CAPTURE, false],
+  ] as const)('encerra a captura órfã %s sem trocar o Host', (_case, resumeScreenCaptureId, pending) => {
+    const { host, viewers: [viewer] } = streamingRoom(1);
+    host.close();
+    if (pending) rm.handleLeave(asWs(host));
+
+    const back = connect('TELA', 'host', { accessToken: issueRoomToken('TELA', 'host'), resumeScreenCaptureId });
+
+    expect(back.of('room:state')[0]).toMatchObject({
+      assignedUserId: 'host',
+      state: { hostId: 'host', screen: null },
+    });
+    rm.handleLeave(asWs(host)); // fechamento tardio após substituir o socket
+    vi.advanceTimersByTime(30_000);
+    expect(viewer.of('screen:state')).toEqual([{ type: 'screen:state', screen: null }]);
+    expect(rm.isHostMember('TELA', 'host')).toBe(true);
+  });
+
+  it('preserva o Host quando o join do reload chega antes do close do socket anterior', async () => {
+    const { host, viewers: [viewer] } = streamingRoom(1);
+    host.on('close', () => rm.handleLeave(asWs(host)));
+    const reload = new FakeSocket();
+
+    const joined = send(reload, {
+      type: 'room:join',
+      roomId: 'TELA',
+      accessToken: issueRoomToken('TELA', 'host'),
+      user: { id: 'host', username: 'host' },
+    });
+    expect(host.readyState).toBe(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.listenerCount('close')).toBe(2);
+    expect(reload.of('room:state')).toHaveLength(0);
+    expect(viewer.of('screen:state')).toHaveLength(0);
+
+    host.close();
+    await joined;
+    expect(reload.last('room:state')).toMatchObject({
+      assignedUserId: 'host',
+      state: { hostId: 'host', screen: null },
+    });
+    expect(viewer.of('screen:state')).toEqual([{ type: 'screen:state', screen: null }]);
+    vi.advanceTimersByTime(30_000);
+    expect(rm.isHostMember('TELA', 'host')).toBe(true);
+  });
+
+  it('uma segunda aba com o mesmo token não derruba um publicador cujo socket continua aberto', async () => {
+    const { host, viewers: [viewer] } = streamingRoom(1);
+    const tab = new FakeSocket();
+
+    const joined = send(tab, {
+      type: 'room:join',
+      roomId: 'TELA',
+      accessToken: issueRoomToken('TELA', 'host'),
+      user: { id: 'host', username: 'host' },
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await joined;
+
+    expect(tab.last('room:state').assignedUserId).not.toBe('host');
+    expect(tab.last('room:state').state).toMatchObject({ hostId: 'host', screen: { live: true } });
+    expect(host.readyState).toBe(1);
+    expect(viewer.of('screen:state')).toHaveLength(0);
+    expect(host.listenerCount('close')).toBe(0);
+  });
+
+  it.each([1, 2, 3])('preserva a captura ao substituir o socket registrado no estado %i', (readyState) => {
+    const { host, viewers: [viewer] } = streamingRoom(1);
+    const originalScreen = rm.getScreen('TELA');
+    host.readyState = readyState;
+
+    const back = connect('TELA', 'host', {
+      accessToken: issueRoomToken('TELA', 'host'),
+      resumeScreenCaptureId: CAPTURE,
+    });
+    rm.handleLeave(asWs(host));
+    vi.advanceTimersByTime(30_000);
+
+    expect(back.last('room:state')).toMatchObject({ assignedUserId: 'host', state: { screen: originalScreen } });
+    expect(rm.getScreen('TELA')).toEqual(originalScreen);
+    expect(viewer.of('screen:state')).toHaveLength(0);
+  });
+
+  it('encerra uma captura que ainda estava no seletor mesmo com o identificador correto', () => {
+    const { host, viewers: [viewer] } = room(1);
+    send(host, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
+    viewer.clear();
+    rm.handleLeave(asWs(host));
+    const back = connect('TELA', 'host', {
+      accessToken: issueRoomToken('TELA', 'host'),
+      resumeScreenCaptureId: CAPTURE,
+    });
+
     expect(back.last('room:state').state.screen).toBeNull();
-    expect(rm.getScreenStats().live).toBe(0);
+    expect(viewer.of('screen:state')).toEqual([{ type: 'screen:state', screen: null }]);
+  });
+
+  it.each([true, false])('dá outro ID à aba sem o token do publicador (saída pendente: %s)', (pending) => {
+    const { host, viewers: [viewer] } = streamingRoom(1);
+    host.close();
+    if (pending) rm.handleLeave(asWs(host));
+
+    const tab = connect('TELA', 'host', { resumeScreenCaptureId: CAPTURE });
+    expect(tab.last('room:state')).toMatchObject({ state: { hostId: 'host', screen: { live: true } } });
+    expect(tab.last('room:state').assignedUserId).not.toBe('host');
+
+    const back = connect('TELA', 'host', {
+      accessToken: issueRoomToken('TELA', 'host'),
+      resumeScreenCaptureId: CAPTURE,
+    });
+    expect(back.last('room:state')).toMatchObject({ assignedUserId: 'host', state: { screen: { live: true } } });
+    expect(viewer.of('screen:state')).toHaveLength(0);
+  });
+
+  it('reconhece pelo token um Host que recebeu sufixo de aba antes de recarregar', () => {
+    const { host } = room(0);
+    const tab = connect('TELA', 'host');
+    const { assignedUserId, accessToken } = tab.last('room:state');
+    send(host, { type: 'room:transfer_host', newHostId: assignedUserId });
+    send(tab, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
+    send(tab, { type: 'screen:live' });
+    host.clear();
+    tab.close();
+    rm.handleLeave(asWs(tab));
+
+    const reload = connect('TELA', 'host', { accessToken });
+    expect(reload.last('room:state')).toMatchObject({
+      assignedUserId,
+      state: { hostId: assignedUserId, screen: null },
+    });
+    expect(host.of('screen:state')).toEqual([{ type: 'screen:state', screen: null }]);
+  });
+
+  it('ao retomar, atualiza assinantes e entrega rotação pendente até o Host enviar a chave', () => {
+    const { host, viewers: [a, b] } = streamingRoom(2);
+    send(host, { type: 'screen:key', epoch: 1, key: Buffer.alloc(32, 1).toString('base64') });
+    send(a, { type: 'screen:watching', watching: true });
+    const resume = () => connect('TELA', 'host', {
+      accessToken: issueRoomToken('TELA', 'host'),
+      resumeScreenCaptureId: CAPTURE,
+    });
+    const drop = (socket: FakeSocket) => {
+      socket.close();
+      rm.handleLeave(asWs(socket));
+    };
+
+    drop(host);
+    send(a, { type: 'room:leave' });
+    send(b, { type: 'screen:watching', watching: true });
+    vi.advanceTimersByTime(500);
+    const returned = resume();
+    expect(returned.last('screen:viewers')).toEqual({
+      type: 'screen:viewers', viewers: [{ id: 'g2', username: 'g2' }],
+    });
+    expect(returned.of('screen:rotate_key')).toHaveLength(1);
+    drop(returned);
+
+    const retry = resume();
+    expect(retry.of('screen:rotate_key')).toHaveLength(1);
+    send(retry, { type: 'screen:key', epoch: 2, key: Buffer.alloc(32, 2).toString('base64') });
+    drop(retry);
+    expect(resume().of('screen:rotate_key')).toHaveLength(0);
+  });
+
+  it('outro membro e uma aba simultânea com a identidade do Host não encerram a captura', () => {
+    const { viewers: [viewer] } = streamingRoom(1);
+    const accessToken = issueRoomToken('TELA', 'host');
+    const guest = connect('TELA', 'late', { accessToken, resumeScreenCaptureId: CAPTURE });
+    const tab = connect('TELA', 'host', { accessToken, resumeScreenCaptureId: ANOTHER_CAPTURE });
+
+    expect(guest.last('room:state').state.screen).toMatchObject({ hostId: 'host', live: true });
+    expect(tab.last('room:state').assignedUserId).not.toBe('host');
+    expect(viewer.of('screen:state')).toHaveLength(0);
+    expect(rm.isScreenBroadcaster('TELA', 'host')).toBe(true);
   });
 });
 
 describe('transmissão de tela: quem está assistindo', () => {
   function live(guests: number) {
     const r = room(guests);
-    send(r.host, { type: 'screen:start', quality: '720p30' });
+    send(r.host, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
     send(r.host, { type: 'screen:live' });
     for (const s of r.all) s.clear();
     return r;
@@ -439,7 +644,7 @@ describe('transmissão de tela: quem está assistindo', () => {
     send(a, { type: 'screen:watching', watching: true });
     send(host, { type: 'screen:stop' });
     host.clear();
-    send(host, { type: 'screen:start', quality: '720p30' });
+    send(host, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
     send(host, { type: 'screen:live' });
     const b = connect('TELA', 'late');
     send(b, { type: 'screen:watching', watching: true });
@@ -454,7 +659,7 @@ describe('transmissão de tela: quem está assistindo', () => {
 
     // sem transmissão ao vivo (só iniciada): ninguém assiste ainda
     const other = room(1, 'OUTRA');
-    send(other.host, { type: 'screen:start', quality: '720p30' });
+    send(other.host, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
     send(other.viewers[0], { type: 'screen:watching', watching: true });
     expect(other.host.of('screen:viewers')).toHaveLength(0);
     // sem transmissão nenhuma
@@ -467,7 +672,7 @@ describe('transmissão de tela: quem está assistindo', () => {
 describe('transmissão de tela: mudar a qualidade com a transmissão no ar', () => {
   function live() {
     const r = room(2);
-    send(r.host, { type: 'screen:start', quality: '1080p60' });
+    send(r.host, { type: 'screen:start', quality: '1080p60', captureId: CAPTURE });
     send(r.host, { type: 'screen:live' });
     for (const s of r.all) s.clear();
     return r;
@@ -504,8 +709,8 @@ describe('transmissão de tela: mudar a qualidade com a transmissão no ar', () 
   });
 });
 
-describe('transmissão de tela: uma rotação só por expulsão', () => {
-  it('expulsar ou banir pede a rotação uma vez; a saída definitiva do expulso, 4 s depois, não pede outra', () => {
+describe('transmissão de tela: rotação ao remover espectadores', () => {
+  it('expulsar ou banir pede a rotação uma vez mesmo após a janela de reconexão', () => {
     const { host } = streamingRoom(2);
     send(host, { type: 'room:kick', targetUserId: 'g1' });
     vi.advanceTimersByTime(500);
@@ -513,21 +718,63 @@ describe('transmissão de tela: uma rotação só por expulsão', () => {
     send(host, { type: 'room:ban', targetUserId: 'g2' });
     vi.advanceTimersByTime(500);
     expect(host.of('screen:rotate_key')).toHaveLength(2);
-    vi.advanceTimersByTime(10_000); // as saídas definitivas dos dois acontecem aqui
+    vi.advanceTimersByTime(30_000);
     expect(host.of('screen:rotate_key')).toHaveLength(2);
   });
 
-  it('quem sai por conta própria ainda faz o Host girar a chave', () => {
+  it('saída explícita remove o membro na hora e gira a chave após o atraso de 500 ms', () => {
     const { host, viewers: [a] } = streamingRoom(1);
     send(a, { type: 'room:leave' });
-    vi.advanceTimersByTime(4600);
+    expect(rm.isMember('TELA', 'g1')).toBe(false);
+    vi.advanceTimersByTime(499);
+    expect(host.of('screen:rotate_key')).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    expect(host.of('screen:rotate_key')).toHaveLength(1);
+    rm.handleLeave(asWs(a));
+    vi.advanceTimersByTime(30_000);
+    expect(host.of('screen:rotate_key')).toHaveLength(1);
+  });
+
+  it('não gira a chave se o espectador reconectar aos 29.999 ms', () => {
+    const { host, viewers: [a] } = streamingRoom(1);
+    a.close();
+    rm.handleLeave(asWs(a));
+    vi.advanceTimersByTime(29_999);
+    expect(rm.isMember('TELA', 'g1')).toBe(true);
+    expect(host.of('chat:message')).toHaveLength(0);
+    expect(host.of('screen:rotate_key')).toHaveLength(0);
+
+    connect('TELA', 'g1');
+    vi.advanceTimersByTime(501);
+    expect(rm.isMember('TELA', 'g1')).toBe(true);
+    expect(host.of('chat:message')).toHaveLength(0);
+    expect(host.of('screen:rotate_key')).toHaveLength(0);
+  });
+
+  it('remove o espectador aos 30.000 ms e gira a chave uma única vez', () => {
+    const { host, viewers: [a] } = streamingRoom(1);
+    a.close();
+    rm.handleLeave(asWs(a));
+    vi.advanceTimersByTime(29_999);
+    expect(rm.isMember('TELA', 'g1')).toBe(true);
+    expect(host.of('chat:message')).toHaveLength(0);
+    expect(host.of('screen:rotate_key')).toHaveLength(0);
+
+    vi.advanceTimersByTime(1);
+    expect(rm.isMember('TELA', 'g1')).toBe(false);
+    expect(host.of('chat:message').map((m) => m.message.text)).toEqual(['g1 saiu da sala.']);
+    vi.advanceTimersByTime(499);
+    expect(host.of('screen:rotate_key')).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    expect(host.of('screen:rotate_key')).toHaveLength(1);
+    vi.advanceTimersByTime(30_000);
     expect(host.of('screen:rotate_key')).toHaveLength(1);
   });
 });
 
 function streamingRoom(guests: number) {
   const r = room(guests);
-  send(r.host, { type: 'screen:start', quality: '720p30' });
+  send(r.host, { type: 'screen:start', quality: '720p30', captureId: CAPTURE });
   send(r.host, { type: 'screen:live' });
   for (const s of r.all) s.clear();
   return r;
