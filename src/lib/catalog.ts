@@ -240,10 +240,42 @@ export const GENRES_PT: Record<string, string> = {
 export const episodeTag = (season: number, episode: number) =>
   `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`;
 
-export function catalogEpisodeHeading(seriesTitle: string, season: number, episode: number, episodeTitle?: string): string | undefined {
+export function catalogEpisodeHeading(seriesTitle: string, season: number, episode: number, episodeTitle?: string): string {
+  const base = `${seriesTitle} · ${episodeTag(season, episode)}`;
   const title = episodeTitle?.trim();
-  if (!title) return undefined;
-  return `${seriesTitle} · ${episodeTag(season, episode)} · ${title}`;
+  return title ? `${base} · ${title}` : base;
+}
+
+interface CatalogEpisodeLabel {
+  seriesTitle: string;
+  season: number;
+  episode: number;
+}
+
+/** Formato gravado no título de mídia por versões que ainda não enviavam o nome do episódio. */
+export function parseCatalogEpisodeLabel(title: string): CatalogEpisodeLabel | null {
+  const match = /^(.+) · S(\d+)E(\d+(?:\.\d+)?)$/.exec(title);
+  if (!match) return null;
+  const season = Number(match[2]);
+  const episode = Number(match[3]);
+  return Number.isSafeInteger(season) && Number.isFinite(episode) && episode <= Number.MAX_SAFE_INTEGER
+    ? { seriesTitle: match[1], season, episode }
+    : null;
+}
+
+export async function recoverCatalogEpisodeHeading({ seriesTitle, season, episode }: CatalogEpisodeLabel): Promise<string | undefined> {
+  const name = seriesTitle.normalize('NFC').toLowerCase();
+  const groups = await searchCatalog(seriesTitle);
+  const matches = mergeGroups(groups.map((group) => ({
+    ...group,
+    metas: group.metas.filter((item) => isSeriesType(item.type) && item.name.normalize('NFC').toLowerCase() === name),
+  })));
+  if (matches.length !== 1) return undefined;
+
+  const [match] = matches;
+  const meta = await fetchMeta(match.type, match.id);
+  const title = meta.episodes.find((item) => item.season === season && item.episode === episode)?.title?.trim();
+  return title ? catalogEpisodeHeading(seriesTitle, season, episode, title) : undefined;
 }
 
 // ───────────── Episódios assistidos (local) ─────────────

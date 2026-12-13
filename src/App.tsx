@@ -73,7 +73,7 @@ function mediaPayloadFromRoom(media: RoomMedia): MediaPayload {
   };
 }
 
-function headingFromSeries(context: CatalogSeriesContext): string | undefined {
+function headingFromSeries(context: CatalogSeriesContext): string {
   const episode = context.episodes.find((entry) => entry.id === context.currentEpisodeId);
   return catalogEpisodeHeading(context.seriesTitle, context.season, context.episode, episode?.title);
 }
@@ -138,11 +138,11 @@ export default function App() {
   const [passwordDraft, setPasswordDraft] = useState('');
   const [seriesContext, setSeriesContext] = useState<CatalogSeriesContext | null>(() => loadActiveSeriesContext());
   const seriesContextRef = useRef(seriesContext);
-  const catalogTitle = currentPayload.catalogTitle ?? (
-    seriesContext && currentPayload.title === `${seriesContext.seriesTitle} · ${episodeTag(seriesContext.season, seriesContext.episode)}`
+  const catalogTitle = currentPayload.catalogTitle && currentPayload.catalogTitle !== currentPayload.title
+    ? currentPayload.catalogTitle
+    : seriesContext && currentPayload.title === catalogEpisodeHeading(seriesContext.seriesTitle, seriesContext.season, seriesContext.episode)
       ? headingFromSeries(seriesContext)
-      : undefined
-  );
+      : currentPayload.catalogTitle;
 
   // Com a Home aberta e a rede livre, já baixa o player: entrar numa sala fica instantâneo
   useEffect(() => {

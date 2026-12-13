@@ -44,6 +44,7 @@ import { useAlternateAudio } from './player/useAlternateAudio';
 import { useControlsVisibility } from './player/useControlsVisibility';
 import { useFullscreen, usePictureInPicture } from './player/useFullscreen';
 import { useMediaInspection } from './player/useMediaInspection';
+import { useCatalogHeading } from './player/useCatalogHeading';
 import { useVideoCodecNotice } from './player/useVideoCodecNotice';
 import { useDiscordPresence } from './player/useDiscordPresence';
 import { useNativeVideoEvents } from './player/useNativeVideoEvents';
@@ -180,6 +181,7 @@ const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof
   const [buffered, setBuffered] = useState<number>(0);
   const [bufferedRanges, setBufferedRanges] = useState<{ start: number; end: number }[]>([]);
   const [mediaTitle, setMediaTitle] = useState<string>(title || '');
+  const catalogHeading = useCatalogHeading(title, catalogTitle);
   const [parsedMetadata, setParsedMetadata] = useState<any>(null);
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
   const [volume, setVolume] = useState<number>(() => {
@@ -840,7 +842,7 @@ const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof
               >
                 <PlayerControls
                   title={mediaTitle}
-                  catalogTitle={catalogTitle}
+                  catalogTitle={catalogHeading}
                   paused={paused}
                   currentTime={currentTime}
                   duration={duration}

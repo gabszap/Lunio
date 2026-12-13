@@ -109,6 +109,60 @@ test.describe('Continuar assistindo', () => {
     }
   });
 
+  test('o título de uma sala antiga mantém o código do episódio até chegar o nome do catálogo', async ({ browser, page }) => {
+    const guest = await newUser(browser);
+    let releaseSearch!: () => void;
+    const waitForSearch = new Promise<void>((resolve) => { releaseSearch = resolve; });
+    try {
+      await setup(page);
+      await setup(guest.page);
+      await guest.page.route((url) => url.pathname === '/api/catalog/search', async (route) => {
+        await waitForSearch;
+        await route.fulfill({ json: { groups: [{ metas: [
+          { id: 'tt2', imdbId: 'tt2', name: 'Série Dois', type: 'series' },
+          { id: 'mal:2', imdbId: 'tt2', name: 'Série Dois', type: 'series' },
+        ] }] } });
+      });
+      await page.routeWebSocket('**/api/ws', (route) => {
+        const server = route.connectToServer();
+        route.onMessage((message) => {
+          const packet = JSON.parse(message.toString());
+          if (packet.type === 'media:set') delete packet.media.catalogTitle;
+          server.send(JSON.stringify(packet));
+        });
+      });
+      await page.route(`http://127.0.0.1:${ADDON_PORT}/stream/series/**`, (route) => {
+        const episode = decodeURIComponent(route.request().url()).includes('tt2:1:2') ? 2 : 1;
+        return route.fulfill({
+          headers: { 'access-control-allow-origin': '*' },
+          json: { streams: [{ name: 'Teste', title: 'Filme.1080p.H264.mkv', url: `${CHAPTERS_URL}?episode=${episode}` }] },
+        });
+      });
+
+      await playEpisodeOne(page);
+      await joinRoom(guest.page, await page.locator('#btn-room-code-copy').innerText(), 'Bia');
+      const heading = guest.page.locator('#player-media-title');
+      const chapter = guest.page.locator('#player-active-chapter-badge');
+      await expect(chapter).toHaveText('Cena inicial');
+      await expect(heading).toHaveText('Série Dois · S01E01');
+
+      await page.getByRole('button', { name: 'Episódios', exact: true }).click();
+      const episodes = page.locator('#player-episodes-overlay');
+      await episodes.getByRole('button', { name: /Segundo/ }).click();
+      await episodes.getByRole('menuitem', { name: 'Tocar agora' }).click();
+      await episodes.getByRole('button', { name: /Filme\.1080p\.H264\.mkv/ }).click();
+      await expect(heading).toHaveText('Série Dois · S01E02');
+      await expect(chapter).toHaveText('Cena inicial');
+      await expect(heading).toHaveText('Série Dois · S01E02');
+
+      releaseSearch();
+      await expect(heading).toHaveText('Série Dois · S01E02 · Segundo');
+    } finally {
+      releaseSearch();
+      await guest.context.close();
+    }
+  });
+
   test('o Host adiciona um episódio direto à fila pelo player e continua com o menu ao tocá-lo', async ({ browser }) => {
     const title = ('Série Dois e a jornada muito longa por todos os mundos conhecidos. '.repeat(5)).slice(0, 290).trimEnd();
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
