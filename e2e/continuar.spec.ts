@@ -195,26 +195,56 @@ test.describe('Continuar assistindo', () => {
       const addToQueue = episodes.getByRole('menuitem', { name: 'Adicionar à fila' });
       const play = episodes.getByRole('menuitem', { name: 'Tocar agora' });
       const source = episodes.getByRole('button', { name: /Filme\.1080p\.H264\.mkv/ });
+      const motion = await episodes.evaluateHandle((overlay) => {
+        const seen = new Set<string>();
+        const observer = new MutationObserver((records) => {
+          for (const { target } of records) {
+            if (!(target instanceof HTMLElement)) continue;
+            const view = target.dataset.episodesView;
+            const transform = target.style.transform;
+            if (view && transform && transform !== 'none') {
+              const x = new DOMMatrix(transform).m41;
+              if (x !== 0) seen.add(`${view}:${x > 0 ? 'right' : 'left'}`);
+            }
+            if (target.hasAttribute('data-episode-queue-highlight') && Number(target.style.opacity) > 0) {
+              seen.add('highlight');
+            }
+          }
+        });
+        observer.observe(overlay, { subtree: true, attributeFilter: ['style'] });
+        return { seen, observer };
+      });
+
       await second.focus();
       await second.press('Enter');
       await addToQueue.click();
+      await expect.poll(() => motion.evaluate(({ seen }) => [...seen])).toContain('sources:right');
       await expect(episodes.getByRole('heading', { name: /S01E02.*Segundo/ })).toBeFocused();
+      await motion.evaluate(({ seen }) => seen.clear());
       await source.click();
       await expect.poll(() => Boolean(releaseConfirmation)).toBe(true);
       await expect(source).toBeDisabled();
       await expect(episodes.getByRole('status')).toHaveText('Adicionando à fila…');
       releaseConfirmation?.();
       await expect(episodes.getByRole('status')).toHaveText('Episódio adicionado à fila.');
+      await expect.poll(() => motion.evaluate(({ seen }) => [...seen])).toEqual(
+        expect.arrayContaining(['list:left', 'highlight']),
+      );
       await expect(second).toBeFocused();
       await expect.poll(async () => (await state(page)).src).toContain('episode%3D1');
 
+      await page.emulateMedia({ reducedMotion: 'reduce' });
       await second.click();
       await addToQueue.click();
       await source.click();
       await expect(episodes.getByRole('alert')).toHaveText('Esse vídeo já está na fila.');
       await expect(source).toBeEnabled();
+      await motion.evaluate(({ seen }) => seen.clear());
       await episodes.getByRole('button', { name: 'Voltar aos episódios' }).click();
       await expect(second).toBeFocused();
+      expect(await motion.evaluate(({ seen }) => [...seen])).toEqual([]);
+      await motion.evaluate(({ observer }) => observer.disconnect());
+      await motion.dispose();
       await episodes.getByRole('button', { name: 'Fechar' }).click();
 
       await page.getByRole('tab', { name: /Pedidos/ }).click();

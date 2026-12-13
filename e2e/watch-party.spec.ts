@@ -204,7 +204,7 @@ test.describe('Watch Party', () => {
     await guest.context.close();
   });
 
-  test('pedido aprovado entra na fila e a recusa aparece no chat', async ({ browser }) => {
+  test('pedidos recolhem ao sair, a aprovação destaca a fila e a recusa aparece no chat', async ({ browser }) => {
     const host = await newUser(browser);
     const guest = await newUser(browser);
     try {
@@ -213,8 +213,20 @@ test.describe('Watch Party', () => {
       await guest.page.getByLabel('Sugerir link para a sala').fill(SUBTITLES_URL);
       await guest.page.getByRole('button', { name: 'Enviar pedido' }).click();
       await host.page.getByRole('tab', { name: /Pedidos/ }).click();
+      const motion = await host.page.locator('[data-room-sidebar]').evaluateHandle((sidebar) => {
+        const seen = new Set<string>();
+        new MutationObserver((records) => {
+          for (const { target } of records) {
+            if (!(target instanceof HTMLElement)) continue;
+            if (target.matches('[data-request-row]') && target.style.height) seen.add('recolheu');
+            if (target.matches('[data-request-queue-count]') && target.style.transform.includes('scale')) seen.add('destacou');
+          }
+        }).observe(sidebar, { subtree: true, attributeFilter: ['style'] });
+        return seen;
+      });
       await host.page.getByRole('button', { name: 'Recusar pedido' }).click();
       await expect(host.page.getByText('Nenhum pedido pendente.')).toBeVisible();
+      expect(await motion.evaluate((seen) => [...seen])).toEqual(['recolheu']);
       for (const page of [host.page, guest.page]) {
         await page.getByRole('tab', { name: /Chat/ }).click();
         await expect(page.getByText(/Ana recusou o pedido: ".*legendas.*"/i)).toBeVisible();
@@ -223,11 +235,14 @@ test.describe('Watch Party', () => {
       await guest.page.getByLabel('Sugerir link para a sala').fill(SUBTITLES_URL);
       await guest.page.getByRole('button', { name: 'Enviar pedido' }).click();
       await host.page.getByRole('tab', { name: /Pedidos/ }).click();
+      await motion.evaluate((seen) => seen.clear());
       await host.page.getByRole('button', { name: 'Aprovar para a fila' }).click();
       await expect(host.page.getByRole('tab', { name: /^Fila 1$/ })).toBeVisible();
+      await expect.poll(() => motion.evaluate((seen) => [...seen])).toEqual(expect.arrayContaining(['recolheu', 'destacou']));
       await expect(host.page.getByText('Nenhum pedido pendente.')).toBeVisible();
       await host.page.getByRole('tab', { name: /^Fila 1$/ }).click();
       await expect(host.page.getByRole('region', { name: 'Fila de vídeos' }).getByRole('listitem')).toHaveCount(1);
+      await motion.dispose();
     } finally {
       await host.context.close();
       await guest.context.close();
@@ -434,15 +449,18 @@ test.describe('Watch Party', () => {
   });
 });
 
-test('recolher a barra lateral libera espaço para o palco', async ({ browser }) => {
+test('a barra lateral libera espaço para o palco e respeita movimento reduzido', async ({ browser }) => {
   const host = await newUser(browser);
   try {
     await createRoom(host.page, 'Ana');
     const stage = host.page.locator('.room-stage-container');
+    const sidebar = host.page.locator('[data-room-sidebar]:not([data-fullscreen])');
     const original = (await stage.boundingBox())!.width;
     await host.page.getByRole('button', { name: 'Recolher barra lateral' }).click();
+    await expect(sidebar).toHaveAttribute('style', /width:/);
     await expect.poll(async () => (await stage.boundingBox())!.width).toBeGreaterThan(original + 250);
 
+    await host.page.emulateMedia({ reducedMotion: 'reduce' });
     await host.page.getByRole('button', { name: 'Abrir barra lateral' }).click();
     await expect.poll(async () => Math.abs((await stage.boundingBox())!.width - original)).toBeLessThan(2);
   } finally {

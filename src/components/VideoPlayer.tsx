@@ -114,6 +114,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ fullscreenSidebar, ...
     >
       <VideoPlayback key={JSON.stringify([playbackProps.source.src, playbackProps.catalog?.episode?.videoId])} {...playbackProps} fullscreen={fullscreen} />
       <ScreenStage isFullscreen={isFullscreen} onFullscreenToggle={handleFullscreenToggle} />
+      <div data-source-expansion aria-hidden="true" className="pointer-events-none absolute inset-0 z-30 overflow-hidden" />
       {/* A moldura pinta os cantos sem recortar o vídeo com ASS no Chromium. */}
       {(hasSource || liveActive) && !isFullscreen && <RoundedCornersFrame />}
       {isFullscreen && fullscreenSidebar}

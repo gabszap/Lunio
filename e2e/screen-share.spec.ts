@@ -344,6 +344,42 @@ test.describe('transmissão de tela (motor falso)', () => {
     await expect.poll(async () => (await log(guest.page)).view).toEqual(['watch']);
   });
 
+  test('a miniatura se expande até o palco e respeita a preferência por movimento reduzido', async ({ browser }) => {
+    const host = await user(browser);
+    const guest = await user(browser);
+    const code = await createRoom(host.page, 'Ana');
+    await startSharing(host.page);
+    await joinRoom(guest.page, code, 'Bia');
+    await expectWatching(guest.page);
+
+    const tile = strip(guest.page).getByRole('button', { name: 'Focar vídeo da sala' });
+    await expect.poll(() => tile.locator('canvas').evaluate((frame: HTMLCanvasElement) =>
+      frame.getContext('2d')?.getImageData(frame.width / 2, frame.height / 2, 1, 1).data[3]
+    )).toBe(255);
+    const start = await tile.evaluate((button: HTMLButtonElement) => {
+      const thumbnail = button.querySelector('canvas')!.getBoundingClientRect();
+      button.click();
+      const moving = document.querySelector('[data-source-expansion] canvas:last-child')?.getBoundingClientRect();
+      return moving && { x: moving.x - thumbnail.x, y: moving.y - thumbnail.y, width: moving.width - thumbnail.width };
+    });
+    expect(start).toBeTruthy();
+    expect(start!.x).toBeCloseTo(0, 0);
+    expect(start!.y).toBeCloseTo(0, 0);
+    expect(start!.width).toBeCloseTo(0, 0);
+    await expect(video(guest.page)).toBeVisible();
+    await expect(guest.page.locator('[data-source-expansion] canvas')).toHaveCount(0);
+
+    await guest.page.emulateMedia({ reducedMotion: 'reduce' });
+    const live = strip(guest.page).getByRole('button', { name: 'Focar transmissão' });
+    const animated = await live.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      return Boolean(document.querySelector('[data-source-expansion] canvas'));
+    });
+    expect(animated).toBe(false);
+    await expect(canvas(guest.page)).toBeVisible();
+    expect((await log(guest.page)).view).toEqual(['watch']);
+  });
+
   test('a chave gira quando alguém é expulso, banido ou sai, e quem fica recebe a nova', async ({ browser }) => {
     const host = await user(browser);
     const stays = await user(browser);
@@ -545,30 +581,51 @@ test.describe('transmissão de tela (motor falso)', () => {
     await fullscreenElement.dispose();
   });
 
-  test('quem já está na sala entra na live e pode alternar as fontes em tela cheia', async ({ browser }) => {
+  test('anima a primeira entrada na live e a alternância dentro da tela cheia', async ({ browser }) => {
     const host = await user(browser);
-    const guest = await user(browser);
+    const guest = await user(browser, { reducedMotion: 'no-preference' });
     const code = await createRoom(host.page, 'Ana');
     await waitReady(host.page);
     await joinRoom(guest.page, code, 'Bia');
     await waitReady(guest.page);
     await startSharing(host.page);
 
+    const expansions = await guest.page.evaluateHandle(() => {
+      const seen: boolean[] = [];
+      new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.target instanceof Element && record.target.matches('[data-source-expansion]') && record.addedNodes.length > 0) {
+            seen.push(Boolean(record.target.closest(':fullscreen')));
+          }
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+      return seen;
+    });
+
+    await watch(guest.page);
+    await expect.poll(() => expansions.jsonValue()).toEqual([false]);
+
     await reveal(guest.page);
     await guest.page.getByRole('button', { name: 'Tela cheia (F)', exact: true }).click();
     const stage = guest.page.locator(':fullscreen[data-room-player-stage]');
     await expect(guest.page.locator('#room-dock')).toBeHidden();
-    await stage.getByRole('button', { name: 'Assistir transmissão' }).click();
-    await expectWatching(guest.page);
     await reveal(guest.page);
     await stage.getByRole('button', { name: 'Focar vídeo da sala' }).click();
     await expect(video(guest.page)).toBeVisible();
+    await expect.poll(() => expansions.jsonValue()).toEqual([false, true]);
+
+    await guest.page.emulateMedia({ reducedMotion: 'reduce' });
     await reveal(guest.page);
     await stage.getByRole('button', { name: 'Focar transmissão' }).click();
     await expect(canvas(guest.page)).toBeVisible();
     await reveal(guest.page);
     await stage.getByRole('button', { name: 'Parar de assistir' }).click();
     await expect(canvas(guest.page)).toBeHidden();
+    await reveal(guest.page);
+    await stage.getByRole('button', { name: 'Assistir transmissão' }).click();
+    await expectWatching(guest.page);
+    expect(await expansions.jsonValue()).toEqual([false, true]);
+    await expansions.dispose();
   });
 
   test('um vídeo que acaba durante a remoção preserva o próximo da fila', async ({ browser }) => {

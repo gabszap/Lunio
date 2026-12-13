@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Compass, MonitorUp } from 'lucide-react';
 import { prepareMediaLink } from '../../lib/roomMediaInput';
 import { syncManager } from '../../lib/sync';
@@ -11,16 +11,17 @@ import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, type PlaylistItem, type RoomSta
 import type { SourceCommit } from '../home/types';
 import { PlayerConsole } from '../PlayerConsole';
 import { useScreenShare } from '../player/ScreenShareContext';
-import { RoomControlsVisibility } from '../player/ScreenShare';
+import { RoomControlsVisibility, RoomSourceSelection } from '../player/ScreenShare';
 import { useControlsVisibility } from '../player/useControlsVisibility';
 import { GhostButton, Modal, ModalHeader, PrimaryButton } from '../ui';
 import { RoomHeader } from './RoomHeader';
 import { MemberStrip } from './MemberStrip';
-import { RoomSourceTile } from './RoomSourceTile';
+import { getLiveSourcePreview, RoomSourceTile } from './RoomSourceTile';
 import { RoomDock } from './RoomDock';
 import { RoomSidebar, type RoomSidebarTab } from './RoomSidebar';
 import { MediaPickerModal } from './MediaPickerModal';
 import { useRoomPreviewPublisher } from './useRoomPreviewPublisher';
+import { useRoomSourceExpansion, VIDEO_PREVIEW } from './useRoomSourceExpansion';
 import { RoomConfirmation, RoomConfirmationContext, type Confirmation } from './RoomConfirmation';
 
 const BOTTOM_REVEAL_PX = 64;
@@ -119,6 +120,17 @@ export const RoomShell: React.FC<RoomShellProps> = ({
     (screenShare.canWatch && screenShare.screen?.live && !screenShare.isBroadcaster));
   const [pointerNearBottom, setPointerNearBottom] = useState(false);
   const [dockTouched, setDockTouched] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const expansionLayerRef = useRef<HTMLDivElement>(null);
+  const expandSource = useRoomSourceExpansion(stageRef, expansionLayerRef, hasSource, screenShare.host.showPreview);
+  const selectSource = (thumbnail?: HTMLButtonElement) => {
+    const showVideo = screenShare.liveFocused;
+    const livePreview = getLiveSourcePreview(screenShare);
+    expandSource(showVideo ? VIDEO_PREVIEW : livePreview, showVideo ? livePreview : VIDEO_PREVIEW, thumbnail);
+    if (showVideo) screenShare.focusStage('video');
+    else if (screenShare.liveActive) screenShare.focusStage('live');
+    else screenShare.watch();
+  };
   const { controlsVisible: dockVisible, resetControlsTimer: resetDockTimer } = useControlsVisibility(false);
   const { controlsVisible: liveVisible, resetControlsTimer: resetLiveTimer } = useControlsVisibility(!screenLive);
   useEffect(() => {
@@ -257,7 +269,7 @@ export const RoomShell: React.FC<RoomShellProps> = ({
         <div className="flex-1 min-h-0 flex gap-3">
           {/* Coluna esquerda: Palco (Telas 2/4 ou Tela 3 16:9) + MemberStrip (Tela 3) + RoomDock */}
           <div
-            className="room-main-column flex-1 min-w-0 min-h-0 flex flex-col gap-2.5"
+            className="room-main-column relative flex-1 min-w-0 min-h-0 flex flex-col gap-2.5"
             data-has-stage={showMediaStage}
             onPointerMove={revealLiveControls}
             onPointerDown={(event) => {
@@ -270,13 +282,15 @@ export const RoomShell: React.FC<RoomShellProps> = ({
             onFocus={revealLiveControls}
           >
             <RoomControlsVisibility.Provider value={{ dock: pointerNearBottom || (dockTouched && dockVisible), live: liveVisible }}>
-              <div className="room-stage-container flex-1 min-h-0 relative z-0 flex items-center justify-center">
-                {renderPlayer({
-                  roomState,
-                  onSelectMember: handleSelectMember,
-                  fullscreenSidebar: <RoomSidebar {...sidebarProps} isFullscreen />,
-                  openMediaPicker,
-                })}
+              <div ref={stageRef} className="room-stage-container flex-1 min-h-0 relative z-0 flex items-center justify-center">
+                <RoomSourceSelection.Provider value={() => selectSource()}>
+                  {renderPlayer({
+                    roomState,
+                    onSelectMember: handleSelectMember,
+                    fullscreenSidebar: <RoomSidebar {...sidebarProps} isFullscreen />,
+                    openMediaPicker,
+                  })}
+                </RoomSourceSelection.Provider>
               </div>
 
               {!showMediaStage && room.isHost && (
@@ -305,12 +319,13 @@ export const RoomShell: React.FC<RoomShellProps> = ({
                   onSelectMember={handleSelectMember}
                   collapsed={membersCollapsed}
                   onToggleCollapse={() => setMembersCollapsed((v) => !v)}
-                  sourceTile={hasAlternateSource ? <RoomSourceTile /> : undefined}
+                  sourceTile={hasAlternateSource ? <RoomSourceTile onSelect={selectSource} /> : undefined}
                 />
               )}
 
               <RoomDock {...dockProps} />
             </RoomControlsVisibility.Provider>
+            <div ref={expansionLayerRef} data-source-expansion aria-hidden="true" className="pointer-events-none absolute inset-0 z-30 overflow-hidden" />
           </div>
 
           {/* Coluna direita: Barra lateral acoplada (Pedidos · Fila · Chat · Membros) */}

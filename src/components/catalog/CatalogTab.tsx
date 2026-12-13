@@ -25,6 +25,7 @@ import { Calendar } from './Calendar';
 import { HomeRows } from './HomeRows';
 import { MyList } from './MyList';
 import { PosterCard } from './Poster';
+import { useCatalogPosterMotion } from './useCatalogPosterMotion';
 import { Row } from './Row';
 import { loadAddons, type VideoAddon } from '../../lib/addons';
 import type { StreamOption } from '../../lib/streams';
@@ -81,16 +82,23 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({
   const [filter, setFilter] = useState<Filter>('all');
   // Um link com `?detail=` abre o título direto; os dados completos vêm do detalhe
   const [selected, setSelected] = useState<CatalogItem | null>(() => (initialDetail ? { id: initialDetail.id, type: initialDetail.type, name: '' } : null));
+  const posterMotion = useCatalogPosterMotion(Boolean(selected));
+  const mainScroll = useRef(0);
+  const capturePosterClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (posterMotion.captureCard(event) && syncUrl) mainScroll.current = window.scrollY;
+  };
   const [calendarSeasonMalId, setCalendarSeasonMalId] = useState<string>();
   const [myList, setMyList] = useState<CatalogItem[]>(() => getMyList());
   const [myListOpen, setMyListOpen] = useState(() => (syncUrl ? isLibraryPath(window.location.pathname) : false));
   const [returnTick, setReturnTick] = useState(0);
   const [subViewDir, setSubViewDir] = useState<'forward' | 'back'>('forward');
   const markBackToCatalog = () => {
+    posterMotion.resetDirection();
     setReturnTick((n) => n + 1);
   };
   const myListScroll = useRef(0);
   const openMyList = () => {
+    posterMotion.resetDirection();
     myListScroll.current = 0;
     if (syncUrl) window.scrollTo({ top: 0 });
     setSubViewDir('forward');
@@ -148,6 +156,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({
   const [discoverSel, setDiscoverSel] = useState<DiscoverRef | null>(initialDiscover);
   const discoverScroll = useRef(0);
   const openDiscover = (ref: DiscoverRef | null) => {
+    posterMotion.resetDirection();
     discoverScroll.current = 0;
     if (syncUrl) window.scrollTo({ top: 0 });
     setSubViewDir('forward');
@@ -236,29 +245,31 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({
     if (!selected) refreshMyList();
     if (!syncUrl) return;
     const returnScroll = discoverOpen ? discoverScroll : calendarOpen ? calendarScroll : myListOpen ? myListScroll : null;
-    const top = selected ? 0 : returnScroll?.current ?? 0;
+    const top = selected ? 0 : returnScroll?.current ?? mainScroll.current;
     window.scrollTo({ top });
     // só ao abrir ou fechar um título
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
 
   const closeDetail = () => {
+    const fromPoster = Boolean(posterMotion.origin.current);
+    posterMotion.captureReturn();
     setSubViewDir('back');
     setEpisodeId(null);
     setSelected(null);
-    if (!discoverOpen && !calendarOpen && !myListOpen) {
+    if (!fromPoster && !discoverOpen && !calendarOpen && !myListOpen) {
       markBackToCatalog();
     }
   };
 
-  if (selected || discoverOpen || calendarOpen || myListOpen) {
+  const subViews = (() => {
     const fromUrl = selected && initialDetail && initialDetail.id === selected.id && initialDetail.type === selected.type;
-    const subViewAnim = subViewDir === 'back' ? 'lu-tab-panel-left' : 'lu-tab-panel-right';
+    const subViewAnim = posterMotion.direction === 'catalog' ? undefined : subViewDir === 'back' ? 'lu-tab-panel-left' : 'lu-tab-panel-right';
     // O Explorar fica no mesmo lugar da árvore com ou sem título aberto (escondido por baixo dele), então não perde a grade nem a posição
     return (
       <>
         {selected && (
-          <div key={`detail:${selected.type}/${selected.id}`} className="lu-tab-panel-right">
+          <div key={`detail:${selected.type}/${selected.id}`} className={posterMotion.direction === 'detail' ? undefined : 'lu-tab-panel-right'}>
             <Detail
               item={selected}
               continueEntry={continueList.find((entry) => entry.type === selected.type && entry.id === selected.id)}
@@ -318,6 +329,10 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({
         )}
       </>
     );
+  })();
+
+  if (discoverOpen || calendarOpen || myListOpen || (selected && !posterMotion.origin.current)) {
+    return <div ref={posterMotion.scope} className="contents" onClick={capturePosterClick}>{subViews}</div>;
   }
 
   const groupsTotal = results?.reduce((n, g) => n + g.metas.length, 0) ?? 0;
@@ -337,7 +352,12 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({
   };
 
   return (
-    <div key={`catalog-main-${returnTick}`} className={returnTick > 0 ? 'flex flex-col gap-8 lu-tab-panel-left' : 'flex flex-col gap-8'}>
+    <div ref={posterMotion.scope} className="contents" onClick={capturePosterClick}>
+    {subViews}
+    <div
+      key={`catalog-main-${returnTick}`}
+      className={selected ? 'hidden' : returnTick > 0 && posterMotion.direction !== 'catalog' ? 'flex flex-col gap-8 lu-tab-panel-left' : 'flex flex-col gap-8'}
+    >
       <div className="flex flex-wrap items-center justify-center gap-3">
         <div className="flex items-center gap-3 w-[640px] max-w-full h-[52px] pl-[18px] pr-2 rounded-[14px] bg-lu-surface border border-lu-border focus-within:border-lu-accent focus-within:shadow-[0_0_0_3px_var(--color-lu-tint)]">
           <span className="flex text-lu-muted">
@@ -367,6 +387,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({
         </GhostButton>
         <GhostButton
           onClick={() => {
+            posterMotion.resetDirection();
             setSubViewDir('forward');
             setCalendarOpen(true);
           }}
@@ -487,6 +508,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({
           <HomeRows manifest={manifest} onOpen={openItem} onViewAll={openDiscover} onRetry={() => setManifestTry((n) => n + 1)} onCreateRoom={onCreateRoom} />
         </>
       )}
+    </div>
     </div>
   );
 };

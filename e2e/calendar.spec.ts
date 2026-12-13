@@ -3,7 +3,8 @@ import { test, expect } from '@playwright/test';
 test.use({ timezoneId: 'America/Halifax' });
 
 test('calendário Sub/Dub: fuso local, lista por temporada, navegação e retorno ao catálogo', async ({ page }) => {
-  await page.clock.setFixedTime(new Date('2026-11-14T20:00:00Z'));
+  // Mantém a semana da fixture, deixando o relógio avançar para o GSAP.
+  await page.clock.install({ time: new Date('2026-11-14T20:00:00Z') });
   await page.addInitScript(() => {
     localStorage.setItem('lunio_lang', 'pt');
     localStorage.setItem('lunio_my_list', JSON.stringify([{ id: 'tt123', type: 'series', name: 'Diários de uma Apotecária' }]));
@@ -99,14 +100,61 @@ test('calendário Sub/Dub: fuso local, lista por temporada, navegação e retorn
   await settings.getByRole('button', { name: 'Fechar filtros', exact: true }).click();
   await expect(settings).toHaveCount(0);
   const myListFilter = page.getByRole('button', { name: 'Biblioteca', exact: true });
+  const motion = await page.evaluateHandle(() => {
+    const seen = new Set<string>();
+    new MutationObserver((records) => {
+      for (const { target } of records) {
+        if (!(target instanceof HTMLElement) || !target.hasAttribute('data-calendar-event')) continue;
+        const key = target.dataset.calendarEvent;
+        if (target.style.transform && target.style.transform !== 'none') {
+          const matrix = new DOMMatrix(target.style.transform);
+          if (Math.hypot(matrix.m41, matrix.m42) > 0.5) {
+            seen.add('moveu');
+            seen.add(`moveu:${key}`);
+          }
+        }
+        const opacity = Number.parseFloat(target.style.opacity);
+        if (opacity > 0 && opacity < 1) {
+          seen.add('desvaneceu');
+          seen.add(`desvaneceu:${key}`);
+        }
+      }
+    }).observe(document.body, { subtree: true, attributeFilter: ['style'] });
+    return seen;
+  });
   await myListFilter.click();
   await expect(activeFilters.getByText('Biblioteca', { exact: true })).toBeVisible();
   await expect(page.getByText('2 lançamentos na semana')).toBeVisible();
   await expect(page.getByRole('button', { name: /Abrir Outro anime/ })).toHaveCount(0);
+  await expect.poll(() => motion.evaluate((seen) => [...seen])).toEqual(expect.arrayContaining(['moveu', 'desvaneceu']));
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500));
+  await motion.evaluate((seen) => seen.clear());
+  await myListFilter.evaluate((button: HTMLButtonElement) => button.click());
+  await expect(page.getByText('3 lançamentos na semana')).toBeVisible();
+  await page.clock.runFor(160);
+  const restored = page.getByRole('button', { name: /Abrir Outro anime/ });
+  const opacity = await restored.evaluate((card) => Number(getComputedStyle(card).opacity));
+  expect(opacity).toBeGreaterThan(0);
+  expect(opacity).toBeLessThan(0.85);
+  await page.clock.resume();
+  await expect.poll(() => motion.evaluate((seen) => [...seen])).toEqual(
+    expect.arrayContaining(['moveu:sub:1:7', 'moveu:sub:2:4', 'desvaneceu:sub:2:4']),
+  );
+  await expect(page.locator('[data-calendar-event]')).toHaveCount(3);
+  await expect.poll(() => page.locator('[data-calendar-event]').evaluateAll((cards) =>
+    cards.every((card) => getComputedStyle(card).transform === 'none' && getComputedStyle(card).opacity === '1'),
+  )).toBe(true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await motion.evaluate((seen) => seen.clear());
+  await myListFilter.click();
+  await expect(page.getByText('2 lançamentos na semana')).toBeVisible();
   await myListFilter.click();
   await expect(page.getByText('3 lançamentos na semana')).toBeVisible();
   await myListFilter.click();
   await expect(page.getByText('2 lançamentos na semana')).toBeVisible();
+  expect(await motion.evaluate((seen) => [...seen])).toEqual([]);
+  await motion.dispose();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.getByRole('tab', { name: 'Dub', exact: true }).click();
   await expect(page.getByText('1 lançamento na semana')).toBeVisible();
   await page.getByRole('tab', { name: 'Todos', exact: true }).click();
@@ -144,7 +192,7 @@ test('calendário Sub/Dub: fuso local, lista por temporada, navegação e retorn
 });
 
 test('Biblioteca reúne temporadas pelo IMDb e preserva somente os lançamentos publicados na fonte', async ({ page }) => {
-  await page.clock.setFixedTime(new Date('2026-11-14T20:00:00Z'));
+  await page.clock.install({ time: new Date('2026-11-14T20:00:00Z') });
   await page.addInitScript(() => {
     localStorage.setItem('lunio_lang', 'pt');
     localStorage.setItem('lunio_my_list', JSON.stringify([
