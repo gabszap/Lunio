@@ -517,22 +517,31 @@ test.describe('transmissão de tela (motor falso)', () => {
 
   test('remover o vídeo durante a live mantém o mesmo alvo de tela cheia nativa', async ({ browser }) => {
     const host = await user(browser);
+    let deliverClear: (() => void) | undefined;
+    await host.page.routeWebSocket('**/api/ws', (route) => {
+      const server = route.connectToServer();
+      route.onMessage((message) => {
+        if (JSON.parse(message.toString()).type === 'media:clear') deliverClear = () => server.send(message);
+        else server.send(message);
+      });
+    });
     await createRoom(host.page, 'Ana');
     await waitReady(host.page);
     await startSharing(host.page);
+    await revealRoomDock(host.page);
+    await host.page.getByRole('button', { name: 'Remover vídeo da sala' }).click();
+    await confirmRoomAction(host.page, 'Remover vídeo da sala');
+    await expect.poll(() => Boolean(deliverClear)).toBe(true);
+
     await reveal(host.page);
     await host.page.getByRole('button', { name: 'Tela cheia (F)', exact: true }).click();
-    const dock = host.page.locator(':fullscreen #room-dock');
-    await expect(dock).toBeVisible();
+    await expect(host.page.locator(':fullscreen[data-room-player-stage]')).toBeVisible();
     const fullscreenElement = await host.page.evaluateHandle(() => document.fullscreenElement);
 
-    await revealRoomDock(host.page);
-    await dock.getByRole('button', { name: 'Remover vídeo da sala' }).click();
-    await expect(host.page.locator(':fullscreen [role="alertdialog"]')).toBeVisible();
-    await confirmRoomAction(host.page, 'Remover vídeo da sala');
+    deliverClear!();
     await expect(host.page.locator('#video-player-root')).toHaveCount(0);
     expect(await fullscreenElement.evaluate((element) => element === document.fullscreenElement)).toBe(true);
-    await expect(dock).toBeVisible();
+    await expect(host.page.locator('#room-dock')).toBeHidden();
     await expect(stopBtn(host.page)).toBeVisible();
     await fullscreenElement.dispose();
   });
@@ -546,18 +555,21 @@ test.describe('transmissão de tela (motor falso)', () => {
     await waitReady(guest.page);
     await startSharing(host.page);
 
-    await watch(guest.page);
-
     await reveal(guest.page);
     await guest.page.getByRole('button', { name: 'Tela cheia (F)', exact: true }).click();
-    const dock = guest.page.locator(':fullscreen #room-dock');
-    await revealRoomDock(guest.page);
-    await expect(dock).toHaveAttribute('data-live-controls-hidden', 'false');
-    await dock.getByRole('button', { name: 'Focar vídeo da sala' }).click();
+    const stage = guest.page.locator(':fullscreen[data-room-player-stage]');
+    await expect(guest.page.locator('#room-dock')).toBeHidden();
+    await stage.getByRole('button', { name: 'Assistir transmissão' }).click();
+    await expectWatching(guest.page);
+    await reveal(guest.page);
+    await stage.getByRole('button', { name: 'Focar vídeo da sala' }).click();
     await expect(video(guest.page)).toBeVisible();
-    await revealRoomDock(guest.page);
-    await dock.getByRole('button', { name: 'Focar transmissão' }).click();
+    await reveal(guest.page);
+    await stage.getByRole('button', { name: 'Focar transmissão' }).click();
     await expect(canvas(guest.page)).toBeVisible();
+    await reveal(guest.page);
+    await stage.getByRole('button', { name: 'Parar de assistir' }).click();
+    await expect(canvas(guest.page)).toBeHidden();
   });
 
   test('um vídeo que acaba durante a remoção preserva o próximo da fila', async ({ browser }) => {
@@ -600,7 +612,7 @@ test.describe('transmissão de tela (motor falso)', () => {
     await expect(host.page.getByText('por Ana')).toBeVisible();
   });
 
-  test('um toque no palco em tela cheia revela a alternância e a barra volta a recolher', async ({ browser }) => {
+  test('um toque no palco em tela cheia revela a alternância nos controles da mídia', async ({ browser }) => {
     const host = await user(browser);
     const guest = await user(browser, { hasTouch: true, viewport: { width: 600, height: 800 } });
     const code = await createRoom(host.page, 'Ana');
@@ -611,15 +623,19 @@ test.describe('transmissão de tela (motor falso)', () => {
     await canvas(guest.page).tap();
     const fullscreen = guest.page.getByRole('button', { name: 'Tela cheia (F)', exact: true });
     await fullscreen.tap();
-    const dock = guest.page.locator(':fullscreen #room-dock');
-    await expect(dock).toHaveCSS('opacity', '0');
+    const stage = guest.page.locator(':fullscreen[data-room-player-stage]');
+    const liveBar = stage.locator('.lu-live-stage-bar');
+    const dock = guest.page.locator('#room-dock');
+    await expect(dock).toBeHidden();
+    await expect(liveBar).toHaveCSS('opacity', '0');
     await canvas(guest.page).tap();
-    await expect(dock).toHaveCSS('opacity', '1');
-    await dock.getByRole('button', { name: 'Focar vídeo da sala' }).tap();
+    await expect(liveBar).toHaveCSS('opacity', '1');
+    await liveBar.getByRole('button', { name: 'Focar vídeo da sala' }).tap();
     await expect(video(guest.page)).toBeVisible();
-    await dock.getByRole('button', { name: 'Focar transmissão' }).tap();
+    await stage.getByRole('button', { name: 'Focar transmissão' }).tap();
     await expect(canvas(guest.page)).toBeVisible();
-    await expect(dock).toHaveCSS('opacity', '0');
+    await expect(liveBar).toHaveCSS('opacity', '0');
+    await expect(dock).toBeHidden();
   });
 
   test('o Host recarrega a página: a transmissão órfã é encerrada para todos', async ({ browser }) => {

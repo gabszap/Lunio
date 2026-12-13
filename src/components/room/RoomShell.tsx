@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Compass, MonitorUp } from 'lucide-react';
 import { prepareMediaLink } from '../../lib/roomMediaInput';
 import { syncManager } from '../../lib/sync';
@@ -53,11 +53,10 @@ export interface RoomShellProps {
     seriesContext?: CatalogSeriesContext,
     movie?: CatalogRef
   ) => void;
-  /** Render prop do VideoPlayer recebendo roomState, onSelectMember, fullscreenDock, fullscreenSidebar e openMediaPicker. */
+  /** Render prop do VideoPlayer com o estado da sala e a barra lateral em tela cheia. */
   renderPlayer: (ctx: {
     roomState: RoomState | null;
     onSelectMember: (memberId: string) => void;
-    fullscreenDock: React.ReactNode;
     fullscreenSidebar: React.ReactNode;
     openMediaPicker: () => void;
   }) => React.ReactNode;
@@ -118,7 +117,6 @@ export const RoomShell: React.FC<RoomShellProps> = ({
   const showMediaStage = hasSource || screenLive;
   const hasAlternateSource = hasSource && (screenLive ||
     (screenShare.canWatch && screenShare.screen?.live && !screenShare.isBroadcaster));
-  const fullscreenDockRef = useRef<HTMLDivElement>(null);
   const [pointerNearBottom, setPointerNearBottom] = useState(false);
   const [dockTouched, setDockTouched] = useState(false);
   const { controlsVisible: dockVisible, resetControlsTimer: resetDockTimer } = useControlsVisibility(false);
@@ -130,9 +128,7 @@ export const RoomShell: React.FC<RoomShellProps> = ({
   useEffect(() => {
     const trackPointer = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
-      const bottomEdge = window.innerHeight - BOTTOM_REVEAL_PX;
-      const fullscreenDockTop = fullscreenDockRef.current?.getBoundingClientRect().top ?? bottomEdge;
-      setPointerNearBottom(event.clientY >= Math.min(bottomEdge, fullscreenDockTop));
+      setPointerNearBottom(event.clientY >= window.innerHeight - BOTTOM_REVEAL_PX);
     };
     const clearPointer = () => setPointerNearBottom(false);
     window.addEventListener('pointermove', trackPointer, { passive: true });
@@ -278,7 +274,6 @@ export const RoomShell: React.FC<RoomShellProps> = ({
                 {renderPlayer({
                   roomState,
                   onSelectMember: handleSelectMember,
-                  fullscreenDock: <RoomDock {...dockProps} isFullscreen areaRef={fullscreenDockRef} />,
                   fullscreenSidebar: <RoomSidebar {...sidebarProps} isFullscreen />,
                   openMediaPicker,
                 })}

@@ -36,6 +36,7 @@ test.describe('Watch Party', () => {
     const host = await newUser(browser, { isMobile: true, hasTouch: true, viewport: { width: 844, height: 300 } });
     const { page } = host;
     try {
+      await page.addInitScript(() => Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', { value: undefined }));
       await createRoom(page, 'Ana', SUBTITLES_URL);
       await waitReady(page);
       const header = page.getByRole('banner');
@@ -73,6 +74,17 @@ test.describe('Watch Party', () => {
       await sidebarToggle.tap();
       await expect(page.getByRole('tab', { name: 'Chat' })).toBeVisible();
       expect((await stage.boundingBox())!.width).toBe(stageBox.width);
+      await page.getByRole('button', { name: 'Fechar painel' }).tap();
+
+      await page.getByRole('button', { name: 'Tela cheia (F)', exact: true }).tap();
+      await expect(page.locator('[data-room-player-stage].window-fullscreen')).toBeVisible();
+      await expect(dock).toBeHidden();
+      await page.getByRole('button', { name: 'Legendas (C)' }).tap();
+      await expect(subtitleMenu).toBeVisible();
+      await expect(dock).toBeHidden();
+      await subtitleMenu.getByRole('button', { name: 'Fechar' }).tap();
+      await page.getByRole('button', { name: 'Sair da tela cheia (F)', exact: true }).tap();
+      await expect(dock).toBeVisible();
     } finally {
       await host.context.close();
     }
@@ -342,12 +354,15 @@ test.describe('Watch Party', () => {
 
       await guest.page.getByRole('button', { name: 'Tela cheia (F)', exact: true }).click();
       await expect(guest.page.locator(':fullscreen #video-player-root')).toBeVisible();
+      await revealRoomDock(guest.page);
+      await expect(guest.page.locator('#room-dock')).toBeHidden();
       for (const [button, menu] of [['Legendas (C)', 'Legendas'], ['Faixas de áudio', 'Faixas de áudio']]) {
         const toggle = guest.page.getByRole('button', { name: button, exact: true });
         const dialog = guest.page.getByRole('dialog', { name: menu, exact: true });
         await toggle.click();
         await expect(dialog).toBeVisible();
         await expect(pauseNotice).toHaveCount(0);
+        await expect(guest.page.locator('#room-dock')).toBeHidden();
         await toggle.click();
         await expect(dialog).toHaveCount(0);
         await expect(pauseNotice).toBeVisible();

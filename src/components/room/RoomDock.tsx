@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
-import { Check, ChevronUp, Clock, Compass, Film, Link2, LogOut, MonitorPlay, Share2, Terminal, Users, VideoOff } from 'lucide-react';
+import { Check, ChevronUp, Clock, Compass, Link2, LogOut, MonitorPlay, Share2, Terminal, Users, VideoOff } from 'lucide-react';
 import { formatTime } from '../../lib/chapters';
 import { t } from '../../lib/i18n';
 import { copyText } from '../../lib/recent';
@@ -14,9 +14,6 @@ export interface RoomDockProps {
   isHost: boolean;
   environment: 'discord' | 'web';
   roomCode: string;
-  /** Em tela cheia a barra fica dentro do palco. */
-  isFullscreen?: boolean;
-  areaRef?: React.Ref<HTMLDivElement>;
   onOpenMediaPicker: () => void;
   canRemoveVideo: boolean;
   onOpenRoomLobby: () => void;
@@ -34,8 +31,6 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   isHost,
   environment,
   roomCode,
-  isFullscreen = false,
-  areaRef,
   onOpenMediaPicker,
   canRemoveVideo,
   onOpenRoomLobby,
@@ -50,7 +45,6 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   const { dock: controlsVisible } = useContext(RoomControlsVisibility);
   const confirm = useContext(RoomConfirmationContext);
   const screenShare = useScreenShare();
-  const focusLabel = screenShare.liveFocused ? t('Focar vídeo da sala') : t('Focar transmissão');
 
   const shareRef = useRef<HTMLDivElement>(null);
   const copiedTimerRef = useRef<number | null>(null);
@@ -84,10 +78,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
       data-live-controls-hidden={!controlsVisible && !anyMenuOpen}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      className={cx(
-        'lu-live-controls pointer-events-auto inline-flex items-center gap-1.5 p-1.5 rounded-[14px] bg-lu-bg2/94 border border-lu-border-strong shadow-[0_12px_32px_rgba(0,0,0,0.45)] max-w-full',
-        !isFullscreen && 'backdrop-blur-md'
-      )}
+      className="lu-live-controls pointer-events-auto inline-flex items-center gap-1.5 p-1.5 rounded-[14px] bg-lu-bg2/94 border border-lu-border-strong shadow-[0_12px_32px_rgba(0,0,0,0.45)] max-w-full backdrop-blur-md"
     >
       <button
         id="btn-dock-choose-media"
@@ -127,27 +118,16 @@ export const RoomDock: React.FC<RoomDockProps> = ({
       )}
 
       <ScreenShareControl open={screenOpen} onOpenChange={onScreenOpenChange} variant="dock" />
-      {isFullscreen && screenShare.hasRoomMedia && screenShare.liveActive && (
+      {screenShare.canWatch && screenShare.screen?.live && !screenShare.isBroadcaster && screenShare.viewing && screenShare.hasRoomMedia && (
         <button
           type="button"
-          aria-label={focusLabel}
-          title={focusLabel}
-          onClick={() => screenShare.focusStage(screenShare.liveFocused ? 'video' : 'live')}
-          className={cx(dockBtnBase, 'bg-white/6 text-lu-text hover:bg-white/10')}
-        >
-          {screenShare.liveFocused ? <Film size={16} /> : <MonitorPlay size={16} />}
-        </button>
-      )}
-      {screenShare.canWatch && screenShare.screen?.live && !screenShare.isBroadcaster && (screenShare.viewing ? screenShare.hasRoomMedia : isFullscreen) && (
-        <button
-          type="button"
-          aria-label={screenShare.viewing ? t('Parar de assistir') : t('Assistir transmissão')}
-          title={screenShare.viewing ? t('Parar de assistir') : t('Assistir transmissão')}
-          onClick={screenShare.viewing ? screenShare.stopWatching : screenShare.watch}
-          className={cx(dockBtnBase, screenShare.viewing ? 'bg-white/6 text-lu-muted hover:bg-white/10' : 'bg-lu-tint text-lu-accent hover:bg-lu-accent/20')}
+          aria-label={t('Parar de assistir')}
+          title={t('Parar de assistir')}
+          onClick={screenShare.stopWatching}
+          className={cx(dockBtnBase, 'bg-white/6 text-lu-muted hover:bg-white/10')}
         >
           <MonitorPlay size={16} />
-          <span className="hidden md:inline">{screenShare.viewing ? t('Parar de assistir') : t('Ao vivo')}</span>
+          <span className="hidden md:inline">{t('Parar de assistir')}</span>
         </button>
       )}
 
@@ -241,11 +221,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   );
 
   return (
-    <div ref={areaRef} className={cx(
-      'flex items-center justify-center z-40',
-      isFullscreen ? 'fixed inset-x-0 px-2 pb-3 pointer-events-none' : 'room-inline-dock flex-none relative',
-      isFullscreen && (screenShare.hasRoomMedia && !screenShare.liveFocused ? 'bottom-28 sm:bottom-20' : 'bottom-0')
-    )}>
+    <div className="room-inline-dock relative z-40 flex flex-none items-center justify-center">
       {pill}
     </div>
   );

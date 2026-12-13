@@ -665,8 +665,8 @@ html.is-fullscreen .player-menu-panel {
   pointer-events: none;
 }
 
-html.is-fullscreen .lu-live-stage-bar {
-  bottom: 4.5rem;
+html.is-fullscreen .room-inline-dock {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -826,7 +826,7 @@ export default function App() {
           requireName={(cb) => (isHostingRoom() ? cb() : withName(cb, t('Criar sala')))}
           onCommitMedia={commitMedia}
           onPlayCatalogStream={playStream}
-          renderPlayer={({ roomState, onSelectMember, fullscreenDock, fullscreenSidebar, openMediaPicker }) => (
+          renderPlayer={({ roomState, onSelectMember, fullscreenSidebar, openMediaPicker }) => (
             <Suspense fallback={<PanelFallback />}>
               <VideoPlayer
                 source={{ src: currentPayload.url, type: currentPayload.mimeType, fingerprint: currentPayload.fingerprint }}
@@ -849,7 +849,6 @@ export default function App() {
                 onChooseVideo={openMediaPicker}
                 roomState={roomState}
                 onSelectMember={onSelectMember}
-                fullscreenDock={fullscreenDock}
                 fullscreenSidebar={fullscreenSidebar}
                 onMediaChangeRequested={(media) => {
                   replaceCurrentPayload({

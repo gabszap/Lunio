@@ -18,6 +18,7 @@ import {
 import { Chapter, SubtitleTrack, AudioTrackOption, CatalogSeriesContext, VideoInfo } from '../types/media';
 import { normalizeAudioCodec } from '../lib/audioSupport';
 import { formatBitrate } from './player/VideoStatsOverlay';
+import { FullscreenSourceButton } from './player/ScreenShare';
 import type { CatalogEpisode } from '../lib/catalog';
 import type { StreamOption } from '../lib/streams';
 import { formatTime } from '../lib/chapters';
@@ -779,6 +780,9 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
               </IconButton>
             )}
 
+            {isFullscreen && (
+              <FullscreenSourceButton className="!w-8 !h-8 @[880px]:!w-9 @[880px]:!h-9 @[1060px]:!w-11 @[1060px]:!h-11" />
+            )}
             <IconButton
               id="btn-fullscreen-toggle"
               label={isFullscreen ? t('Sair da tela cheia (F)') : t('Tela cheia (F)')}

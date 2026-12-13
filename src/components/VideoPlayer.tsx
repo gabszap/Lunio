@@ -88,13 +88,12 @@ interface VideoPlayerProps {
   /** Estado ao vivo da sala (para renderizar Telas 2 e 4 sem vídeo). */
   roomState?: RoomState | null;
   onSelectMember?: (memberId: string) => void;
-  /** Dock e barra lateral (overlay) renderizados dentro do elemento :fullscreen. */
-  fullscreenDock?: React.ReactNode;
+  /** Barra lateral renderizada dentro do elemento :fullscreen. */
   fullscreenSidebar?: React.ReactNode;
 }
 
 /** O alvo de tela cheia e a transmissão sobrevivem à troca do vídeo da sala. */
-export const VideoPlayer: React.FC<VideoPlayerProps> = ({ fullscreenDock, fullscreenSidebar, ...playbackProps }) => {
+export const VideoPlayer: React.FC<VideoPlayerProps> = ({ fullscreenSidebar, ...playbackProps }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const { liveActive } = useScreenShare();
   const fullscreen = useFullscreen(containerRef, playbackProps.onCloseWatchParty);
@@ -114,7 +113,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ fullscreenDock, fullsc
       <ScreenStage isFullscreen={isFullscreen} onFullscreenToggle={handleFullscreenToggle} />
       {/* A moldura pinta os cantos sem recortar o vídeo com ASS no Chromium. */}
       {(hasSource || liveActive) && !isFullscreen && <RoundedCornersFrame />}
-      {isFullscreen && fullscreenDock}
       {isFullscreen && fullscreenSidebar}
     </div>
   );

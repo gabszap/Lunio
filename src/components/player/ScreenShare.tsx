@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { ChevronUp, Eye, EyeOff, Maximize, Minimize, MonitorOff, MonitorUp, Repeat, TriangleAlert, Users, Volume1, Volume2, VolumeX, X } from 'lucide-react';
+import { ChevronUp, Eye, EyeOff, Film, Maximize, Minimize, MonitorOff, MonitorPlay, MonitorUp, Repeat, TriangleAlert, Users, Volume1, Volume2, VolumeX, X } from 'lucide-react';
 import { SCREEN_QUALITIES, screenQuality, type ScreenQualityId } from '../../types/screen';
 import { qualityCost } from '../../lib/screen/quality';
 import { getLang, t } from '../../lib/i18n';
@@ -221,6 +221,23 @@ const FullscreenButton: React.FC<LiveFullscreenProps> = ({ isFullscreen, onFulls
   );
 };
 
+/** A fonte alternativa fica nos controles da mídia quando a faixa de participantes está fora da tela. */
+export function FullscreenSourceButton({ className }: { className?: string }) {
+  const s = useScreenShare();
+  const canStartWatching = s.canWatch && s.screen?.live && !s.isBroadcaster;
+  if (!s.hasRoomMedia || (!s.liveActive && !canStartWatching)) return null;
+
+  const label = s.liveFocused ? t('Focar vídeo da sala') : s.liveActive ? t('Focar transmissão') : t('Assistir transmissão');
+  return (
+    <IconButton label={label} size={36} className={className} onClick={() => {
+      if (s.liveActive) s.focusStage(s.liveFocused ? 'video' : 'live');
+      else s.watch();
+    }}>
+      {s.liveFocused ? <Film size={18} aria-hidden="true" /> : <MonitorPlay size={18} aria-hidden="true" />}
+    </IconButton>
+  );
+}
+
 /** Seletor de qualidade com a transmissão no ar: abre para cima, a escolha vale já. */
 const QualityPicker: React.FC<{ current: ScreenQualityId; onPick: (id: ScreenQualityId) => void }> = ({ current, onPick }) => {
   const [open, setOpen] = useState(false);
@@ -292,6 +309,7 @@ const HostBar: React.FC<{ s: ScreenShareValue } & LiveFullscreenProps> = ({ s, .
       <QualityPicker current={quality} onPick={(id) => void s.changeQuality(screenQuality(id)!)} />
       {stats && <span className={cx(barInfo, 'lu-host-stats')}>{t('{fps} fps · {mbps} Mbps', { fps: stats.fps, mbps: fmt(stats.mbps) })}</span>}
       <ViewersChip viewers={s.viewers} />
+      {fullscreen.isFullscreen && <FullscreenSourceButton className="!rounded-full" />}
       <FullscreenButton {...fullscreen} />
     </LiveBar>
   );
@@ -340,6 +358,16 @@ const ViewerBar: React.FC<{ s: ScreenShareValue } & LiveFullscreenProps> = ({ s,
         </div>
       </div>
       {s.screen && <span className={barInfo}>{resolutionLabel(s.screen.quality)}</span>}
+      {fullscreen.isFullscreen && (
+        <>
+          <FullscreenSourceButton className="!rounded-full" />
+          {s.hasRoomMedia && (
+            <IconButton label={t('Parar de assistir')} size={36} className="!rounded-full" onClick={s.stopWatching}>
+              <MonitorOff size={17} aria-hidden="true" />
+            </IconButton>
+          )}
+        </>
+      )}
       <FullscreenButton {...fullscreen} />
     </LiveBar>
   );
