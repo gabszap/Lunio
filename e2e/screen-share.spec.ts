@@ -172,6 +172,31 @@ const closeAll = async (...ctxs: BrowserContext[]) => {
 };
 
 test.describe('transmissão de tela (motor falso)', () => {
+  test('o botão do Host fica na barra enquanto a disponibilidade da transmissão é verificada', async ({ browser }) => {
+    const host = await user(browser);
+    let allowStatus = false;
+    let failedStatusRequests = 0;
+    await host.page.route('**/api/status', (route) => {
+      if (allowStatus) return route.fallback();
+      failedStatusRequests++;
+      return route.fulfill({ status: 503, json: { error: 'temporarily_unavailable' } });
+    });
+
+    await createRoom(host.page, 'Ana');
+    await waitReady(host.page);
+    await revealRoomDock(host.page);
+    const button = shareBtn(host.page);
+    await expect(button).toBeVisible();
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveAccessibleDescription('Verificando a disponibilidade da transmissão…');
+    await expect.poll(() => failedStatusRequests).toBeGreaterThan(0);
+
+    allowStatus = true;
+    await expect(button).toBeEnabled({ timeout: 25_000 });
+    await button.click();
+    await expect(host.page.getByRole('dialog', { name: 'Transmitir a tela' })).toBeVisible();
+  });
+
   test('roteiro: só o Host vê o botão, transmitir, assistir, voltar ao vídeo e parar', async ({ browser }) => {
     const host = await user(browser);
     const guest = await user(browser);

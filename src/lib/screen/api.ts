@@ -14,7 +14,7 @@ export interface ScreenToken {
 
 export interface ScreenApi {
   fetchToken(): Promise<ScreenToken>;
-  isEnabled(): Promise<boolean>;
+  isEnabled(): Promise<boolean | null>;
 }
 
 const ENABLED_TTL_MS = 60_000;
@@ -43,13 +43,14 @@ export const screenApi: ScreenApi = {
     try {
       const res = await apiFetch('/api/status');
       // Falha (rede, 429 do limite do /api/status…) não é resposta: não fica guardada, senão o botão sumia por 1 min
-      if (!res.ok) return false;
+      if (!res.ok) return null;
       const body: any = await res.json();
-      const value = body?.screen?.enabled === true;
+      const value = body?.screen?.enabled;
+      if (typeof value !== 'boolean') return null;
       enabledCache = { at: now, value };
       return value;
     } catch {
-      return false;
+      return null;
     }
   },
 };

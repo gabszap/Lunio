@@ -49,7 +49,7 @@ interface EpisodeMenuAnchor {
 }
 
 const EPISODE_VIEW = 'col-start-1 row-start-1 flex flex-col gap-3 min-w-0 min-h-0 overflow-hidden';
-const THUMBNAIL_STATUS = 'flex items-center gap-1 text-[10px] font-bold text-white bg-lu-accent/90 px-1.5 py-0.5 rounded-full shadow';
+const THUMBNAIL_STATUS = 'flex items-center gap-1 font-bold text-white bg-lu-accent/90 rounded-full shadow';
 
 function EpisodesHeader({ title, subtitle, onClose }: { title: string; subtitle: string; onClose: () => void }) {
   return (
@@ -495,14 +495,14 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                       {(isCurrent || isQueued) && (
                         <span className="absolute inset-0 bg-lu-video/40 flex flex-col items-center justify-center gap-1 pointer-events-none">
                           {isCurrent && (
-                            <span className={THUMBNAIL_STATUS}>
+                            <span className={cx(THUMBNAIL_STATUS, 'px-1.5 py-0.5 text-[10px]')}>
                               <Play size={9} className="fill-current" aria-hidden="true" />
                               {t('Tocando')}
                             </span>
                           )}
                           {isQueued && (
-                            <span className={THUMBNAIL_STATUS}>
-                              <ListPlus size={10} aria-hidden="true" />
+                            <span className={cx(THUMBNAIL_STATUS, 'px-2.5 py-1 text-xs/4')}>
+                              <ListPlus size={13} aria-hidden="true" />
                               {t('Na fila')}
                             </span>
                           )}

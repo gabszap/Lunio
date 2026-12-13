@@ -230,7 +230,9 @@ test.describe('Continuar assistindo', () => {
     await second.click();
     await addToQueue.click();
     await expect(episodes.getByRole('status')).toHaveText('Episódio adicionado à fila.');
-    await expect(second.locator('[data-episode-thumbnail]').getByText('Na fila', { exact: true })).toBeVisible();
+    const queuedBadge = second.locator('[data-episode-thumbnail]').getByText('Na fila', { exact: true });
+    await expect(queuedBadge).toBeVisible();
+    await expect(queuedBadge).toHaveCSS('font-size', '12px');
     await expect(first.getByText('Na fila', { exact: true })).toHaveCount(0);
     await expect.poll(async () => (await state(page)).src).toContain('episode%3D01');
     await episodes.getByRole('button', { name: 'Fechar' }).click();

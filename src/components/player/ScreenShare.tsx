@@ -85,14 +85,22 @@ export const ScreenShareControl: React.FC<{ open: boolean; onOpenChange: (open: 
   const ref = useRef<HTMLDivElement>(null);
   const [choice, setChoice] = useState<ScreenQualityId>(s.lastQuality);
   const close = React.useCallback(() => onOpenChange(false), [onOpenChange]);
-  useDismiss(open && variant !== 'button', close, ref);
+  const menuOpen = open && s.canBroadcast;
+  useDismiss(menuOpen && variant !== 'button', close, ref);
   useEffect(() => setChoice(s.lastQuality), [s.lastQuality]);
+  useEffect(() => {
+    if (open && !s.canBroadcast) close();
+  }, [open, s.canBroadcast, close]);
 
-  if (!s.canBroadcast) return null;
+  const unavailable = variant === 'dock' ? s.broadcastUnavailable : null;
+  if (!s.canBroadcast && !unavailable) return null;
 
   const busy = s.host.status === 'starting' || s.host.status === 'live';
   // O botão abre o menu (onde está o "Parar transmissão"): o nome acessível é sempre o do menu
   const label = t('Transmitir a tela');
+  const reason = unavailable === 'checking' ? t('Verificando a disponibilidade da transmissão…')
+    : unavailable === 'disabled' ? t('A transmissão de tela está desativada neste servidor.')
+      : unavailable === 'unsupported' ? t('A transmissão de tela está indisponível neste navegador.') : undefined;
 
   return (
     <div className="relative" ref={ref}>
@@ -105,11 +113,13 @@ export const ScreenShareControl: React.FC<{ open: boolean; onOpenChange: (open: 
           id="btn-screen-share"
           type="button"
           aria-label={label}
-          title={label}
-          aria-expanded={open}
+          aria-description={reason}
+          title={reason ?? label}
+          aria-expanded={menuOpen}
+          disabled={!s.canBroadcast}
           onClick={() => onOpenChange(!open)}
           className={cx(
-            'inline-flex items-center justify-center gap-2 h-9 px-3 rounded-[9px] text-[13px] font-medium transition-colors whitespace-nowrap flex-none',
+            'inline-flex items-center justify-center gap-2 h-9 px-3 rounded-[9px] text-[13px] font-medium transition-colors whitespace-nowrap flex-none disabled:cursor-not-allowed disabled:opacity-50',
             busy || open ? 'bg-lu-tint text-lu-accent' : 'bg-white/6 text-lu-text hover:bg-white/10'
           )}
         >
@@ -123,7 +133,7 @@ export const ScreenShareControl: React.FC<{ open: boolean; onOpenChange: (open: 
         </GhostButton>
       )}
 
-      {open && (variant === 'icon' || variant === 'dock') && (
+      {menuOpen && (variant === 'icon' || variant === 'dock') && (
         <MenuPanel
           id="screen-share-menu"
           title={t('Transmitir a tela')}
