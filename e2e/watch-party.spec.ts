@@ -32,6 +32,52 @@ test.describe('Watch Party', () => {
     }
   });
 
+  test('em celular deitado o cabeçalho cabe em uma linha e o vídeo mantém espaço para os controles', async ({ browser }) => {
+    const host = await newUser(browser, { isMobile: true, hasTouch: true, viewport: { width: 844, height: 300 } });
+    const { page } = host;
+    try {
+      await createRoom(page, 'Ana', SUBTITLES_URL);
+      await waitReady(page);
+      const header = page.getByRole('banner');
+      const stage = page.locator('.room-stage-container');
+      const dock = page.locator('#room-dock');
+      const members = page.locator('#room-member-strip');
+      const sidebarToggle = page.getByRole('button', { name: 'Abrir barra lateral' });
+      const link = page.getByRole('textbox', { name: 'Link para adicionar à fila' });
+      const duration = header.getByLabel('Duração da sala');
+      const headerBox = (await header.boundingBox())!;
+      const stageBox = (await stage.boundingBox())!;
+      const durationBox = (await duration.boundingBox())!;
+      const toggleBox = (await sidebarToggle.boundingBox())!;
+      const linkBox = (await link.boundingBox())!;
+      expect(headerBox.height).toBeLessThanOrEqual(44);
+      expect(durationBox.x + durationBox.width).toBeLessThanOrEqual(toggleBox.x);
+      expect(toggleBox.x + toggleBox.width).toBeLessThanOrEqual(linkBox.x);
+      expect(stageBox.height).toBeGreaterThan(170);
+
+      await stage.tap({ position: { x: 60, y: stageBox.height / 2 } });
+      await expect(dock).toHaveCSS('opacity', '1');
+      const dockBox = (await dock.boundingBox())!;
+      const membersBox = (await members.boundingBox())!;
+      expect(membersBox.x + membersBox.width).toBeLessThanOrEqual(dockBox.x);
+      expect(Math.abs(membersBox.y - dockBox.y)).toBeLessThanOrEqual(3);
+
+      await page.getByRole('button', { name: 'Legendas (C)' }).tap();
+      const subtitleMenu = page.getByRole('dialog', { name: 'Legendas', exact: true });
+      await expect(subtitleMenu).toBeVisible();
+      const menuBox = (await subtitleMenu.boundingBox())!;
+      expect(menuBox.y).toBeGreaterThanOrEqual(stageBox.y);
+      expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(stageBox.y + stageBox.height);
+      await subtitleMenu.getByRole('button', { name: 'Fechar' }).tap();
+
+      await sidebarToggle.tap();
+      await expect(page.getByRole('tab', { name: 'Chat' })).toBeVisible();
+      expect((await stage.boundingBox())!.width).toBe(stageBox.width);
+    } finally {
+      await host.context.close();
+    }
+  });
+
   test('fila: quando o vídeo acaba, o próximo começa sozinho para todos', async ({ browser }) => {
     const host = await newUser(browser);
     const guest = await newUser(browser);
@@ -282,6 +328,35 @@ test.describe('Watch Party', () => {
 
     await host.context.close();
     await guest.context.close();
+  });
+
+  test('o aviso de pausa do Host dá espaço aos menus de legenda e áudio do espectador', async ({ browser }) => {
+    const host = await newUser(browser);
+    const guest = await newUser(browser);
+    try {
+      const code = await createRoom(host.page, 'Ana', SUBTITLES_URL);
+      await joinRoom(guest.page, code, 'Bia');
+      await waitReady(guest.page);
+      const pauseNotice = guest.page.getByRole('status').filter({ hasText: 'Vídeo pausado por Ana' });
+      await expect(pauseNotice).toBeVisible();
+
+      await guest.page.getByRole('button', { name: 'Tela cheia (F)', exact: true }).click();
+      await expect(guest.page.locator(':fullscreen #video-player-root')).toBeVisible();
+      for (const [button, menu] of [['Legendas (C)', 'Legendas'], ['Faixas de áudio', 'Faixas de áudio']]) {
+        const toggle = guest.page.getByRole('button', { name: button, exact: true });
+        const dialog = guest.page.getByRole('dialog', { name: menu, exact: true });
+        await toggle.click();
+        await expect(dialog).toBeVisible();
+        await expect(pauseNotice).toHaveCount(0);
+        await toggle.click();
+        await expect(dialog).toHaveCount(0);
+        await expect(pauseNotice).toBeVisible();
+      }
+      expect((await state(guest.page)).paused).toBe(true);
+    } finally {
+      await host.context.close();
+      await guest.context.close();
+    }
   });
 
   test('expulsar tira a pessoa da sala (pode voltar) e banir expulsa na hora', async ({ browser }) => {

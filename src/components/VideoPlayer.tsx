@@ -745,7 +745,7 @@ const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof
               {isBuffering && !paused && !playbackError && <BufferingOverlay bufferAheadNow={bufferAheadNow} />}
 
               {/* Espectador: vídeo pausado pelo Host */}
-              {paused && isViewer && !playbackError && <HostPausedOverlay pausedByName={pausedByName} />}
+              {paused && isViewer && !playbackError && !controls.menuOpen && <HostPausedOverlay pausedByName={pausedByName} />}
 
               {/* Clique no vídeo: play/pause; duplo clique: tela cheia */}
               <div

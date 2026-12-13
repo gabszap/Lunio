@@ -361,7 +361,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   return (
     <div id="player-ui-overlay" className="absolute inset-0 flex flex-col justify-between pointer-events-none">
       {/* Topo: título, capítulo atual clicável e selos técnicos (ações da sala ficam no cabeçalho e na dock) */}
-      <div className="pointer-events-auto relative z-20 flex items-start justify-between gap-4 px-3 sm:px-6 pt-3 sm:pt-5 pb-14 bg-gradient-to-b from-lu-video/80 to-lu-video/0">
+      <div className="player-top-controls pointer-events-auto relative z-20 flex items-start justify-between gap-4 px-3 sm:px-6 pt-3 sm:pt-5 pb-14 bg-gradient-to-b from-lu-video/80 to-lu-video/0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="min-w-0">
             <h2 id="player-media-title" className="m-0 text-[15px] sm:text-[16px] font-medium truncate">
@@ -435,7 +435,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                 type="button"
                 aria-label={paused ? t('Reproduzir') : t('Pausar')}
                 onClick={onPlayToggle}
-                className="w-16 h-16 rounded-full inline-flex items-center justify-center bg-lu-surface/72 border border-white/12 backdrop-blur-md text-lu-text"
+                className="player-center-play w-16 h-16 rounded-full inline-flex items-center justify-center bg-lu-surface/72 border border-white/12 backdrop-blur-md text-lu-text"
               >
                 {paused ? <Play size={24} className="ml-0.5" /> : <Pause size={24} />}
               </button>
@@ -454,7 +454,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                   e.stopPropagation();
                   onPlayToggle();
                 }}
-                className="hidden sm:inline-flex w-[76px] h-[76px] rounded-full items-center justify-center bg-lu-surface/72 border border-white/12 backdrop-blur-md text-lu-text hover:bg-lu-elevated transition-colors"
+                className="player-center-play hidden sm:inline-flex w-[76px] h-[76px] rounded-full items-center justify-center bg-lu-surface/72 border border-white/12 backdrop-blur-md text-lu-text hover:bg-lu-elevated transition-colors"
               >
                 <Play size={30} className="ml-1" />
               </button>

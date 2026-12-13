@@ -33,7 +33,7 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
 
   if (collapsed && onToggleCollapse && !sourceTile) {
     return (
-      <div className="relative group/restore flex-none h-3 -my-1 [@media(hover:none)]:h-7 [@media(hover:none)]:my-0 flex items-center justify-center z-20">
+      <div className="room-members relative group/restore flex-none h-3 -my-1 [@media(hover:none)]:h-7 [@media(hover:none)]:my-0 flex items-center justify-center z-20">
         <span
           aria-hidden="true"
           className="w-10 h-1 rounded-full bg-white/15 transition-opacity duration-150 group-hover/restore:opacity-0 [@media(hover:none)]:hidden"
@@ -55,7 +55,7 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
 
   const toggleLabel = collapsed ? t('Mostrar participantes ({n})', { n: ordered.length }) : t('Ocultar participantes');
   return (
-    <div className="relative group/strip flex-none">
+    <div className="room-members relative group/strip flex-none">
       {onToggleCollapse && (
         <button
           id="btn-toggle-member-strip"
@@ -85,7 +85,7 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
             title={`${member.username} · ${syncMeta.label}`}
             onClick={() => onSelectMember?.(member.id)}
             className={cx(
-              'relative w-[156px] flex-none rounded-[12px] border border-lu-border hover:border-lu-border-strong transition-colors flex flex-col items-center justify-center select-none overflow-hidden',
+              'room-member-card relative w-[156px] flex-none rounded-[12px] border border-lu-border hover:border-lu-border-strong transition-colors flex flex-col items-center justify-center select-none overflow-hidden',
               memberCardTint(member.id, member.isHost)
             )}
           >
@@ -105,11 +105,11 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
               )}
             </span>
 
-            <div className="mb-6">
+            <div className="room-member-avatar mb-6">
               <RoomAvatar name={member.username} url={member.avatarUrl} size="sm" />
             </div>
 
-            <div className="absolute left-2 bottom-2 right-2 flex items-center min-w-0">
+            <div className="room-member-label absolute left-2 bottom-2 right-2 flex items-center min-w-0">
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-lu-bg/80 text-[11px] font-semibold text-lu-text truncate max-w-full">
                 <span className="truncate">{member.username}</span>
                 {member.isHost && (

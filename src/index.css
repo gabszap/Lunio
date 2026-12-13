@@ -301,6 +301,132 @@ html.is-fullscreen .player-menu-panel {
   max-height: min(72dvh, 560px);
 }
 
+/* Em celulares deitados, o cabeçalho e o rodapé ocupam uma única linha cada. */
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  .room-shell {
+    gap: 6px;
+    padding: 6px max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
+  }
+
+  .room-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 6px;
+    min-height: 40px;
+  }
+
+  .room-header > :first-child > a {
+    height: 40px;
+  }
+
+  .room-header-session {
+    position: static;
+    min-width: 0;
+    translate: none;
+  }
+
+  .room-header-actions,
+  .room-header-controls {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .room-header-shortcuts {
+    display: none;
+  }
+
+  .room-header-link {
+    flex: 1;
+    width: auto;
+  }
+
+  .room-main-column[data-has-stage="true"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+
+  .room-main-column > .room-stage-container {
+    grid-column: 1 / -1;
+  }
+
+  .room-members {
+    grid-area: 2 / 1;
+    align-self: center;
+    min-width: 0;
+  }
+
+  .room-inline-dock {
+    grid-area: 2 / 2;
+    align-self: center;
+  }
+
+  #room-member-strip {
+    height: 50px;
+    gap: 6px;
+  }
+
+  .room-member-card {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 4px;
+    width: 132px;
+    padding-inline: 6px;
+  }
+
+  .room-member-avatar {
+    margin-bottom: 0;
+  }
+
+  .room-member-label {
+    position: static;
+  }
+
+  #room-member-strip > button:not(.room-member-card) {
+    width: 124px;
+  }
+
+  .player-top-controls {
+    padding: 8px 12px 12px;
+  }
+
+  #player-center-click-area {
+    min-height: 0;
+  }
+
+  .player-center-play {
+    width: 48px;
+    height: 48px;
+  }
+
+  #player-bottom-controls-bar {
+    padding: 12px 12px 6px;
+  }
+
+  #player-ui-overlay .player-menu-panel {
+    max-height: max(56px, calc(100dvh - 168px));
+    margin-bottom: 4px;
+  }
+
+  html.is-fullscreen #player-ui-overlay .player-menu-panel {
+    max-height: calc(100dvh - 76px);
+  }
+
+  #player-ui-overlay .player-menu-close {
+    display: inline-flex;
+    width: 32px;
+    height: 32px;
+    margin-right: 0;
+  }
+
+  @media (max-width: 600px) {
+    .room-header-duration {
+      display: none;
+    }
+  }
+}
+
 /* Estilização Moderna e Personalizável para Legendas Nativas (VTT / SRT) */
 :root {
   --subtitle-font-size: 100%;

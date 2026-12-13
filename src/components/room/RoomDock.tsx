@@ -243,7 +243,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   return (
     <div ref={areaRef} className={cx(
       'flex items-center justify-center z-40',
-      isFullscreen ? 'fixed inset-x-0 px-2 pb-3 pointer-events-none' : 'flex-none relative',
+      isFullscreen ? 'fixed inset-x-0 px-2 pb-3 pointer-events-none' : 'room-inline-dock flex-none relative',
       isFullscreen && (screenShare.hasRoomMedia && !screenShare.liveFocused ? 'bottom-28 sm:bottom-20' : 'bottom-0')
     )}>
       {pill}

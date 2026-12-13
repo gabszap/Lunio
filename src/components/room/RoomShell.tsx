@@ -240,7 +240,7 @@ export const RoomShell: React.FC<RoomShellProps> = ({
 
   return (
     <RoomConfirmationContext.Provider value={setConfirmation}>
-      <div className="h-dvh w-full bg-lu-bg text-lu-text flex flex-col p-3 gap-3 overflow-hidden box-border">
+      <div className="room-shell h-dvh w-full bg-lu-bg text-lu-text flex flex-col p-3 gap-3 overflow-hidden box-border">
         <RoomHeader
           roomCode={room.code}
           roomName={roomState?.name}
@@ -261,7 +261,8 @@ export const RoomShell: React.FC<RoomShellProps> = ({
         <div className="flex-1 min-h-0 flex gap-3">
           {/* Coluna esquerda: Palco (Telas 2/4 ou Tela 3 16:9) + MemberStrip (Tela 3) + RoomDock */}
           <div
-            className="flex-1 min-w-0 min-h-0 flex flex-col gap-2.5"
+            className="room-main-column flex-1 min-w-0 min-h-0 flex flex-col gap-2.5"
+            data-has-stage={showMediaStage}
             onPointerMove={revealLiveControls}
             onPointerDown={(event) => {
               revealLiveControls(event);
