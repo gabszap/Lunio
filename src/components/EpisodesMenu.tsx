@@ -49,6 +49,7 @@ interface EpisodeMenuAnchor {
 }
 
 const EPISODE_VIEW = 'col-start-1 row-start-1 flex flex-col gap-3 min-w-0 min-h-0 overflow-hidden';
+const THUMBNAIL_STATUS = 'flex items-center gap-1 text-[10px] font-bold text-white bg-lu-accent/90 px-1.5 py-0.5 rounded-full shadow';
 
 function EpisodesHeader({ title, subtitle, onClose }: { title: string; subtitle: string; onClose: () => void }) {
   return (
@@ -443,6 +444,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
             onScroll={() => setEpisodeMenu(null)}>
             {seasonEpisodes.map((ep) => {
               const isCurrent = ep.id === seriesContext.currentEpisodeId;
+              const isQueued = queuedEpisodeIds?.has(ep.id);
               const watched = isWatched(ep.id);
               const menuOpen = episodeMenu?.episode.id === ep.id;
               return (
@@ -473,7 +475,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                     onClick={(e) => setEpisodeMenu(menuOpen ? null : { episode: ep, trigger: e.currentTarget })}
                     className="flex flex-1 items-center gap-3 p-2 min-w-0 rounded-[inherit] text-left cursor-pointer disabled:cursor-default">
                     {/* Thumbnail do episódio 16:9 compacta (96x54) */}
-                    <span className="relative w-24 h-[54px] min-w-[96px] max-w-[96px] min-h-[54px] max-h-[54px] shrink-0 rounded-[8px] overflow-hidden bg-lu-bg border border-white/10">
+                    <span data-episode-thumbnail className="relative w-24 h-[54px] min-w-[96px] max-w-[96px] min-h-[54px] max-h-[54px] shrink-0 rounded-[8px] overflow-hidden bg-lu-bg border border-white/10">
                       {ep.thumbnail ? (
                         <img
                           src={ep.thumbnail}
@@ -490,21 +492,30 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                         </span>
                       )}
 
-                      {isCurrent ? (
-                        <span className="absolute inset-0 bg-lu-video/40 flex items-center justify-center pointer-events-none">
-                          <span className="flex items-center gap-1 text-[10px] font-bold text-white bg-lu-accent/90 px-1.5 py-0.5 rounded-full shadow">
-                            <Play size={9} className="fill-current" />
-                            <span>{t('Tocando')}</span>
-                          </span>
+                      {(isCurrent || isQueued) && (
+                        <span className="absolute inset-0 bg-lu-video/40 flex flex-col items-center justify-center gap-1 pointer-events-none">
+                          {isCurrent && (
+                            <span className={THUMBNAIL_STATUS}>
+                              <Play size={9} className="fill-current" aria-hidden="true" />
+                              {t('Tocando')}
+                            </span>
+                          )}
+                          {isQueued && (
+                            <span className={THUMBNAIL_STATUS}>
+                              <ListPlus size={10} aria-hidden="true" />
+                              {t('Na fila')}
+                            </span>
+                          )}
                         </span>
-                      ) : watched ? (
+                      )}
+                      {!isCurrent && watched && (
                         <span
                           title={t('Assistido')}
                           className="absolute top-1 right-1 z-10 flex items-center justify-center w-5 h-5 rounded-full bg-lu-bg/90 border border-lu-accent/50 text-lu-accent shadow pointer-events-none"
                         >
                           <Check size={12} strokeWidth={2.5} />
                         </span>
-                      ) : null}
+                      )}
                     </span>
 
                     {/* Informações: Número, título e data */}
@@ -519,12 +530,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                       </span>
 
                       <span className="flex items-center gap-1.5 text-[11px] text-lu-muted truncate">
-                        <span className="shrink-0">{episodeTag(ep.season, ep.episode)}</span>
-                        {queuedEpisodeIds?.has(ep.id) && (
-                          <Badge className="shrink-0 border-lu-accent/30 bg-lu-tint text-lu-accent text-[10px] px-1.5 py-0">
-                            {t('Na fila')}
-                          </Badge>
-                        )}
+                        <span>{episodeTag(ep.season, ep.episode)}</span>
                         {ep.released && (
                           <>
                             <span aria-hidden="true">·</span>
