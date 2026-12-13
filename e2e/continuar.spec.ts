@@ -98,24 +98,27 @@ test.describe('Continuar assistindo', () => {
       await page.getByRole('button', { name: 'Episódios', exact: true }).click();
       const episodes = page.locator('#player-episodes-overlay');
       const second = episodes.getByRole('button', { name: /Segundo/ });
+      const addToQueue = episodes.getByRole('menuitem', { name: 'Adicionar à fila' });
+      const play = episodes.getByRole('menuitem', { name: 'Tocar agora' });
+      const source = episodes.getByRole('button', { name: /Filme\.1080p\.H264\.mkv/ });
       await second.focus();
       await second.press('Enter');
+      await addToQueue.click();
       await expect(episodes.getByRole('heading', { name: /S01E02.*Segundo/ })).toBeFocused();
-      await expect(episodes.getByRole('button', { name: 'Tocar agora' })).toBeVisible();
-      await episodes.getByRole('button', { name: 'Adicionar à fila' }).click();
+      await source.click();
       await expect.poll(() => Boolean(releaseConfirmation)).toBe(true);
-      await expect(episodes.getByRole('button', { name: 'Adicionando à fila…' })).toBeDisabled();
-      await expect(episodes.getByRole('status')).toHaveCount(0);
+      await expect(source).toBeDisabled();
+      await expect(episodes.getByRole('status')).toHaveText('Adicionando à fila…');
       releaseConfirmation?.();
       await expect(episodes.getByRole('status')).toHaveText('Episódio adicionado à fila.');
       await expect(second).toBeFocused();
       await expect.poll(async () => (await state(page)).src).toContain('episode%3D1');
 
       await second.click();
-      await expect(episodes.getByRole('button', { name: 'Tocar agora' })).toBeVisible();
-      await episodes.getByRole('button', { name: 'Adicionar à fila' }).click();
+      await addToQueue.click();
+      await source.click();
       await expect(episodes.getByRole('alert')).toHaveText('Esse vídeo já está na fila.');
-      await expect(episodes.getByRole('button', { name: 'Tocar agora' })).toBeVisible();
+      await expect(source).toBeEnabled();
       await episodes.getByRole('button', { name: 'Voltar aos episódios' }).click();
       await expect(second).toBeFocused();
       await episodes.getByRole('button', { name: 'Fechar' }).click();
@@ -133,10 +136,12 @@ test.describe('Continuar assistindo', () => {
       await page.getByRole('button', { name: 'Episódios', exact: true }).click();
       await expect(episodes.getByRole('button', { name: /Segundo/ })).toContainText('Tocando');
       await episodes.getByRole('button', { name: /Segundo/ }).click();
+      await play.click();
       await expect(episodes.getByText('Último usado', { exact: true })).toBeVisible();
       await episodes.getByRole('button', { name: 'Voltar aos episódios' }).click();
       await episodes.getByRole('button', { name: /Primeiro/ }).click();
-      await episodes.getByRole('button', { name: 'Tocar agora' }).click();
+      await play.click();
+      await source.click();
       await expect.poll(async () => (await state(page)).src).toContain('episode%3D1');
     } finally {
       await page.close();
@@ -160,13 +165,15 @@ test.describe('Continuar assistindo', () => {
     const menu = episodes.getByRole('menu', { name: 'Opções do episódio' });
     const play = menu.getByRole('menuitem', { name: 'Tocar agora' });
     const queue = menu.getByRole('menuitem', { name: 'Adicionar à fila' });
+    const source = episodes.getByRole('button', { name: /Filme\.1080p\.H264\.mkv/ });
+    const repeatedActions = episodes.getByRole('button', { name: /^(Tocar agora|Adicionar à fila)$/ });
 
     await second.click({ button: 'right' });
     await expect(play).toBeFocused();
     await play.press('Escape');
     await expect(menu).toHaveCount(0);
     await expect(second).toBeVisible();
-    await expect(options).toBeFocused();
+    await expect(second).toBeFocused();
 
     await options.click();
     await expect(options).toHaveAttribute('aria-expanded', 'true');
@@ -174,16 +181,18 @@ test.describe('Continuar assistindo', () => {
     await expect(queue).toBeFocused();
     await queue.press('Enter');
     await expect(episodes.getByText('Escolha uma fonte para adicionar à fila')).toBeVisible();
-    await expect(episodes.getByRole('button', { name: 'Tocar agora' })).toHaveCount(0);
-    await episodes.getByRole('button', { name: 'Adicionar à fila' }).click();
+    await expect(source).toBeVisible();
+    await expect(repeatedActions).toHaveCount(0);
+    await source.click();
     await expect(episodes.getByRole('status')).toHaveText('Episódio adicionado à fila.');
     await expect.poll(async () => (await state(page)).src).toContain('episode%3D1');
 
     await second.press('Shift+F10');
     await play.click();
     await expect(episodes.getByRole('heading', { name: /S01E02.*Segundo/ })).toBeVisible();
-    await expect(episodes.getByRole('button', { name: 'Adicionar à fila' })).toHaveCount(0);
-    await episodes.getByRole('button', { name: 'Tocar agora' }).click();
+    await expect(source).toBeVisible();
+    await expect(repeatedActions).toHaveCount(0);
+    await source.click();
     await expect.poll(async () => (await state(page)).src).toContain('episode%3D2');
   });
 
