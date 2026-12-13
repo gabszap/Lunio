@@ -52,6 +52,10 @@ export interface ContinueEntry {
   updatedAt: number;
 }
 
+export function continueProgress(entry?: ContinueEntry): number | undefined {
+  return entry && !entry.next && entry.duration > 0 ? entry.position / entry.duration : undefined;
+}
+
 const str = (v: unknown, max: number) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : null);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 

@@ -23,15 +23,16 @@ import { StreamList } from './StreamList';
 import { type VideoAddon } from '../../lib/addons';
 import type { StreamOption } from '../../lib/streams';
 import type { CatalogSeriesContext } from '../../types/media';
-import { CHANGE_EVENT as CONTINUE_CHANGE_EVENT, removeContinue, resumePositionFor, type CatalogRef } from '../../lib/continueWatching';
+import { CHANGE_EVENT as CONTINUE_CHANGE_EVENT, continueProgress, removeContinue, resumePositionFor, type CatalogRef, type ContinueEntry } from '../../lib/continueWatching';
 import { formatTime } from '../../lib/chapters';
 import { discordManager } from '../../lib/discord';
 import type { WatchIntent } from './types';
-import { Poster, gradientFor } from './Poster';
+import { Poster, WatchProgressBar, gradientFor } from './Poster';
 import { BrandBadge } from './BrandBadge';
 
 interface DetailProps {
   item: CatalogItem;
+  continueEntry?: ContinueEntry;
   initialSeason?: number | null;
   calendarSeasonMalId?: string;
   /** Episódio aberto (o `videos[].id` do meta); o endereço é do CatalogTab. */
@@ -63,7 +64,7 @@ async function fetchMalScoreRetrying(malId: string, cancelled: () => boolean): P
   return null;
 }
 
-export const Detail: React.FC<DetailProps> = ({ item, initialSeason = null, calendarSeasonMalId, episodeId, onEpisodeChange, addons, onOpenAddons, backLabel, onBack, onWatch, onPlayStream }) => {
+export const Detail: React.FC<DetailProps> = ({ item, continueEntry, initialSeason = null, calendarSeasonMalId, episodeId, onEpisodeChange, addons, onOpenAddons, backLabel, onBack, onWatch, onPlayStream }) => {
   const [meta, setMeta] = useState<CatalogMeta | null>(null);
   const [error, setError] = useState(false);
   const [season, setSeason] = useState<number>(initialSeason ?? 1);
@@ -180,6 +181,7 @@ export const Detail: React.FC<DetailProps> = ({ item, initialSeason = null, cale
   // "Onde assistir": filme direto no detalhe; série, no episódio aberto (`/detail/<tipo>/<id>/<videoId>`)
   const openEpisode = isSeries && episodeId ? data.episodes.find((e) => e.id === episodeId) : undefined;
   const episodeTitle = openEpisode ? `${data.name} · ${episodeTag(openEpisode.season, openEpisode.episode)}` : data.name;
+  const episodeProgress = continueProgress(continueEntry);
   // "Continuar assistindo": o vídeo abre onde parou ao escolher o stream; avisa antes e deixa recomeçar do início
   const [resumeAt, setResumeAt] = useState<number | null>(null);
   const openEpisodeRef = openEpisode ? { videoId: openEpisode.id, season: openEpisode.season, episode: openEpisode.episode } : undefined;
@@ -453,6 +455,7 @@ export const Detail: React.FC<DetailProps> = ({ item, initialSeason = null, cale
                     <span className="relative opacity-0 group-hover:opacity-100 transition-opacity w-10 h-10 rounded-full bg-lu-video/70 flex items-center justify-center">
                       <Play size={18} />
                     </span>
+                    {ep.id === continueEntry?.videoId && <WatchProgressBar progress={episodeProgress} />}
                   </span>
                   <span className="flex flex-col gap-1 min-w-0">
                     <span className="text-[14px] font-semibold">

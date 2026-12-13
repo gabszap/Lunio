@@ -379,12 +379,20 @@ test.describe('Continuar assistindo', () => {
     await expect(row).toBeVisible();
     await expect(row.getByText('Série Dois')).toBeVisible();
     await expect(row.getByText('S01E01')).toBeVisible();
-    await expect(row.getByRole('progressbar')).toBeVisible();
+    const posterProgress = row.getByRole('progressbar');
+    await expect(posterProgress).toBeVisible();
+    const percent = (await posterProgress.getAttribute('aria-valuenow'))!;
 
     // A volta ao episódio destaca o release, mesmo com o link renovado pelo addon.
     token = 'renovado';
     await row.getByText('Série Dois').click();
     await expect.poll(() => new URL(page.url()).pathname).toBe('/detail/series/tt2/tt2%3A1%3A1');
+    await page.getByRole('button', { name: 'Episódios', exact: true }).click();
+    const episodeList = page.getByRole('region', { name: 'Episódios' });
+    const firstEpisode = episodeList.getByRole('button', { name: /Primeiro/ });
+    await expect(firstEpisode.getByRole('progressbar')).toHaveAttribute('aria-valuenow', percent);
+    await expect(episodeList.getByRole('button', { name: /Segundo/ }).getByRole('progressbar')).toHaveCount(0);
+    await firstEpisode.click();
     await expect(page.getByText(/Retoma em \d{2}:\d{2}/)).toBeVisible(); // avisa antes de escolher o stream
     const firstRelease = page.getByRole('list', { name: 'Onde assistir' }).getByRole('button').first();
     await expect(firstRelease).toContainText('Último usado');
