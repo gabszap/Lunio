@@ -1,6 +1,6 @@
 import { config } from './config';
 import { redisKeys, waitRedisReady, withRedis } from './media/redis';
-import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, parseQueuedCatalogEpisode } from '../types/sync';
+import { CATALOG_TITLE_MAX_LENGTH, PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, parseQueuedCatalogEpisode } from '../types/sync';
 import type { BannedMember, ChatMessage, PlaylistItem, RoomMedia, RoomVisibility } from '../types/sync';
 
 /**
@@ -145,6 +145,9 @@ export function parsePersistedRoom(raw: unknown): PersistedRoom | null {
     const m = r.media as Record<string, unknown>;
     if (!isString(m?.url) || !isString(m.title, 400) || typeof m.generation !== 'number' || typeof m.duration !== 'number') return null;
     media = r.media as RoomMedia;
+    if (m.catalogTitle !== undefined && !isString(m.catalogTitle, CATALOG_TITLE_MAX_LENGTH)) {
+      media = { ...media, catalogTitle: undefined };
+    }
   }
 
   const p = (r.playback ?? {}) as Record<string, unknown>;

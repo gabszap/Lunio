@@ -53,6 +53,8 @@ export interface RoomMedia {
   generation: number;
   url: string;
   title: string;
+  /** Título do episódio para exibição no player. */
+  catalogTitle?: string;
   duration: number;
   parsedTorrent?: any;
   chapters?: Chapter[];
@@ -63,6 +65,9 @@ export interface RoomMedia {
   /** Identidade estável do vídeo (`ih:`/`vh:`, sem o link) para os outros reaproveitarem o cache de legendas e fontes. */
   fingerprint?: string;
 }
+
+export type RoomMediaInput = Omit<RoomMedia, 'generation' | 'ownerId'>;
+export const CATALOG_TITLE_MAX_LENGTH = 640;
 
 /** Item da fila (playlist) da sala. A mídia só é resolvida (faixas, legendas) quando o Host toca o item. */
 export interface PlaylistItem {
@@ -84,17 +89,19 @@ export interface QueuedCatalogEpisode {
   episodeId: string;
   season: number;
   episode: number;
+  episodeTitle?: string;
 }
 
 export function parseQueuedCatalogEpisode(value: unknown): QueuedCatalogEpisode | undefined {
   if (!value || typeof value !== 'object') return;
-  const { seriesId, seriesTitle, seriesType, episodeId, season, episode } = value as Record<string, unknown>;
+  const { seriesId, seriesTitle, seriesType, episodeId, season, episode, episodeTitle } = value as Record<string, unknown>;
   const present = (text: unknown, max: number): text is string => typeof text === 'string' && text.trim().length > 0 && text.length <= max;
   const index = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
   if (!present(seriesId, 200) || !present(seriesTitle, 300) || !present(seriesType, 32) ||
     !/^[a-z][a-z0-9._-]*$/i.test(seriesType) || !present(episodeId, 200) ||
     !index(season) || !index(episode)) return;
-  return { seriesId, seriesTitle, seriesType, episodeId, season, episode };
+  const title = typeof episodeTitle === 'string' ? episodeTitle.trim().slice(0, 300) : '';
+  return { seriesId, seriesTitle, seriesType, episodeId, season, episode, ...(title ? { episodeTitle: title } : {}) };
 }
 
 export const PLAYLIST_MAX_ITEMS = 50;
@@ -209,16 +216,7 @@ export type ClientMessage =
     }
   | {
       type: 'media:set';
-      media: {
-        url: string;
-        title: string;
-        duration: number;
-        parsedTorrent?: any;
-        chapters?: Chapter[];
-        subtitles?: SubtitleTrack[];
-        audioTracks?: AudioTrackOption[];
-        fingerprint?: string;
-      };
+      media: RoomMediaInput;
       initialPosition?: number;
     }
   | { type: 'media:clear'; generation: number }

@@ -15,7 +15,7 @@ import { episodeTag, type CatalogEpisode } from '../lib/catalog';
 import type { StreamOption } from '../lib/streams';
 import { PlayerControls } from './PlayerControls';
 import type { VideoQualityOption } from './SettingsMenu';
-import type { PlaylistItem, RoomState } from '../types/sync';
+import type { PlaylistItem, RoomMedia, RoomState } from '../types/sync';
 import { MemberGrid } from './room/MemberGrid';
 import { audioBoost } from '../lib/audioBoost';
 import { getYouTubeId } from '../lib/media';
@@ -63,11 +63,12 @@ export type { AspectMode } from './player/usePlayerPrefs';
 interface VideoPlayerProps {
   source: MediaSource;
   title?: string;
+  catalogTitle?: string;
   chapters?: Chapter[];
   subtitles?: SubtitleTrack[];
   audioTracks?: AudioTrackOption[];
   autoPlay?: boolean;
-  onMediaChangeRequested?: (media: any) => void;
+  onMediaChangeRequested?: (media: RoomMedia) => void;
   onOpenRoomLobby?: () => void;
   isWatchPartyOpen?: boolean;
   onToggleWatchParty?: () => void;
@@ -128,6 +129,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ fullscreenSidebar, ...
 const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof useFullscreen> }> = ({
   source,
   title,
+  catalogTitle,
   chapters: initialChapters = [],
   subtitles: initialSubtitles = [],
   audioTracks: initialAudioTracks = [],
@@ -838,6 +840,7 @@ const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof
               >
                 <PlayerControls
                   title={mediaTitle}
+                  catalogTitle={catalogTitle}
                   paused={paused}
                   currentTime={currentTime}
                   duration={duration}

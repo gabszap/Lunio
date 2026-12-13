@@ -240,6 +240,12 @@ export const GENRES_PT: Record<string, string> = {
 export const episodeTag = (season: number, episode: number) =>
   `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`;
 
+export function catalogEpisodeHeading(seriesTitle: string, season: number, episode: number, episodeTitle?: string): string | undefined {
+  const title = episodeTitle?.trim();
+  if (!title) return undefined;
+  return `${seriesTitle} · ${episodeTag(season, episode)} · ${title}`;
+}
+
 // ───────────── Episódios assistidos (local) ─────────────
 
 const WATCHED_EPISODES_KEY = 'lunio_watched_episodes';

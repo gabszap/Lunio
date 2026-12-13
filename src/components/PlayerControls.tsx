@@ -47,6 +47,7 @@ import {
 
 interface PlayerControlsProps {
   title?: string;
+  catalogTitle?: string;
   paused: boolean;
   currentTime: number;
   duration: number;
@@ -253,6 +254,7 @@ type MenuId = 'subs' | 'audio' | 'chapters' | 'episodes' | 'settings' | null;
 
 export const PlayerControls: React.FC<PlayerControlsProps> = ({
   title,
+  catalogTitle,
   paused,
   currentTime,
   duration,
@@ -354,7 +356,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   const showBuffer = duration > 0 || currentTime > 0 || buffered > 0;
   const bufferTone = bufferAhead >= 10 ? 'success' : bufferAhead >= 3 ? 'warning' : 'error';
 
-  const episodeTitle = parsedMetadata?.episodeTitle ? String(parsedMetadata.episodeTitle) : '';
+  const episodeTitle = !catalogTitle && parsedMetadata?.episodeTitle ? String(parsedMetadata.episodeTitle) : '';
   const hasChapters = chapters.length > 0;
   const codecBadge = formatVideoCodecBadge(videoInfo, parsedMetadata);
   const defaultAudioId = audioTracks.find((a) => a.isDefault)?.id ?? audioTracks[0]?.id;
@@ -365,8 +367,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
       <div className="player-top-controls pointer-events-auto relative z-20 flex items-start justify-between gap-4 px-3 sm:px-6 pt-3 sm:pt-5 pb-14 bg-gradient-to-b from-lu-video/80 to-lu-video/0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="min-w-0">
-            <h2 id="player-media-title" className="m-0 text-[15px] sm:text-[16px] font-medium truncate">
-              {title || t('Stream de vídeo')}
+            <h2 id="player-media-title" title={catalogTitle} className="m-0 text-[15px] sm:text-[16px] font-medium truncate">
+              {catalogTitle || title || t('Stream de vídeo')}
             </h2>
             {(hasChapters || episodeTitle || isInspecting) && (
               <div className="hidden sm:flex items-center gap-2 text-[13px] text-lu-muted min-w-0 mt-0.5">

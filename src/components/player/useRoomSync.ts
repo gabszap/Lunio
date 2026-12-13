@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react';
 import type { MediaPlayerInstance } from '@vidstack/react';
 import type { AudioTrackOption, PlaybackReadiness, SubtitleTrack } from '../../types/media';
+import type { RoomMedia } from '../../types/sync';
 import { formatTime } from '../../lib/chapters';
 import { logger } from '../../lib/logger';
 import { syncManager } from '../../lib/sync';
@@ -27,7 +28,7 @@ export interface RoomSyncArgs {
   sourceUrl: string;
   detectedAudioTracks: AudioTrackOption[];
   detectedSubtitles: SubtitleTrack[];
-  onMediaChangeRequested?: (media: any) => void;
+  onMediaChangeRequested?: (media: RoomMedia) => void;
   isWatchPartyOpen?: boolean;
   onToggleWatchParty?: () => void;
   onCloseWatchParty?: () => void;

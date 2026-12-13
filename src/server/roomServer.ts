@@ -7,7 +7,7 @@ import { issueRoomToken, verifyToken } from './access';
 import { config } from './config';
 import { isOriginAllowed } from './cors';
 import { checkRate, clientIp } from './limits';
-import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, parseQueuedCatalogEpisode, playlistUrlKey, type PlaylistAddResult } from '../types/sync';
+import { CATALOG_TITLE_MAX_LENGTH, PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, parseQueuedCatalogEpisode, playlistUrlKey, type PlaylistAddResult } from '../types/sync';
 import { warmUpMedia } from './media/resolver';
 import { pruneRoomUploads, uploadIdFromUrl } from './media/uploads';
 import { uploadIndex } from './media/uploadIndex';
@@ -1765,12 +1765,14 @@ export class RoomManager {
           ? { url: currentRoom.media.url, fingerprint: currentRoom.media.fingerprint }
           : undefined;
         const newGeneration = (currentRoom.media?.generation ?? currentRoom.lastMediaGeneration ?? 0) + 1;
+        const catalogTitle = typeof msg.media.catalogTitle === 'string' ? msg.media.catalogTitle.trim().slice(0, CATALOG_TITLE_MAX_LENGTH) : '';
         currentRoom.media = {
           generation: newGeneration,
           url: mediaUrl,
           ownerId,
           fingerprint: typeof msg.media.fingerprint === 'string' && FINGERPRINT_RE.test(msg.media.fingerprint) ? msg.media.fingerprint : undefined,
           title: msg.media.title,
+          ...(catalogTitle ? { catalogTitle } : {}),
           duration: msg.media.duration,
           parsedTorrent: msg.media.parsedTorrent,
           chapters: msg.media.chapters,

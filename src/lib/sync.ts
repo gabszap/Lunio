@@ -15,6 +15,7 @@ import type {
   RoomState,
   RoomMember,
   RoomMedia,
+  RoomMediaInput,
   RoomVisibility,
   RoomInitialSettings,
   ChatMessage,
@@ -876,16 +877,7 @@ class SyncManager implements ScreenSignals {
   }
 
   public emitMedia(
-    media: {
-      url: string;
-      title: string;
-      duration: number;
-      parsedTorrent?: any;
-      chapters?: any[];
-      subtitles?: any[];
-      audioTracks?: any[];
-      fingerprint?: string;
-    },
+    media: RoomMediaInput,
     initialPosition: number = 0
   ) {
     if (this.isApplyingRemoteUpdate) return;

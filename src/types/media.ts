@@ -189,6 +189,7 @@ export type MediaPayload = {
   url: string;
   mimeType?: string;
   title?: string;
+  catalogTitle?: string;
   subtitles?: SubtitleTrack[];
   chapters?: Chapter[];
   audioTracks?: AudioTrackOption[];

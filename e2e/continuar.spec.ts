@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { FIXTURE_URL, createRoom, state, submitName, video, waitReady } from './helpers';
+import { CHAPTERS_URL, FIXTURE_URL, createRoom, joinRoom, newUser, state, submitName, video, waitReady } from './helpers';
 
 const ADDON_PORT = 3104;
 const MANIFEST_URL = `http://127.0.0.1:${ADDON_PORT}/manifest.json`;
@@ -70,6 +70,45 @@ const seekAndPlay = (page: Page, seconds: number) =>
 const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('lunio_continue') || '[]'));
 
 test.describe('Continuar assistindo', () => {
+  test('o título do episódio do catálogo aparece para o Host e o espectador ao abrir e ao tocar da fila', async ({ browser, page }) => {
+    const guest = await newUser(browser);
+    try {
+      await setup(page);
+      await page.route(`http://127.0.0.1:${ADDON_PORT}/stream/series/**`, (route) => {
+        const episode = decodeURIComponent(route.request().url()).includes('tt2:1:2') ? 2 : 1;
+        return route.fulfill({
+          headers: { 'access-control-allow-origin': '*' },
+          json: { streams: [{ name: 'Teste', title: 'Filme.1080p.H264.mkv', url: `${CHAPTERS_URL}?episode=${episode}` }] },
+        });
+      });
+      await playEpisodeOne(page);
+      await joinRoom(guest.page, await page.locator('#btn-room-code-copy').innerText(), 'Bia');
+      await waitReady(guest.page);
+
+      const heading = (target: Page) => target.locator('#player-media-title');
+      for (const target of [page, guest.page]) {
+        await expect(target.locator('#player-active-chapter-badge')).toHaveText('Cena inicial');
+        await expect(heading(target)).toHaveText('Série Dois · S01E01 · Primeiro');
+      }
+
+      await page.getByRole('button', { name: 'Episódios', exact: true }).click();
+      const episodes = page.locator('#player-episodes-overlay');
+      await episodes.getByRole('button', { name: /Segundo/ }).click();
+      await episodes.getByRole('menuitem', { name: 'Adicionar à fila' }).click();
+      await episodes.getByRole('button', { name: /Filme\.1080p\.H264\.mkv/ }).click();
+      await expect(episodes.getByRole('status')).toHaveText('Episódio adicionado à fila.');
+      await episodes.getByRole('button', { name: 'Fechar' }).click();
+      await page.getByRole('tab', { name: /Fila/ }).click();
+      await page.getByRole('region', { name: 'Fila de vídeos' }).getByRole('button', { name: 'Tocar agora' }).click();
+
+      for (const target of [page, guest.page]) {
+        await expect(heading(target)).toHaveText('Série Dois · S01E02 · Segundo');
+      }
+    } finally {
+      await guest.context.close();
+    }
+  });
+
   test('o Host adiciona um episódio direto à fila pelo player e continua com o menu ao tocá-lo', async ({ browser }) => {
     const title = ('Série Dois e a jornada muito longa por todos os mundos conhecidos. '.repeat(5)).slice(0, 290).trimEnd();
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });

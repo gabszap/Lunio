@@ -24,8 +24,8 @@ import type { WatchIntent } from './components/catalog/CatalogTab';
 import type { StreamOption } from './lib/streams';
 import type { CommitOptions } from './components/home/types';
 import { MediaPayload, SubtitleTrack, CatalogSeriesContext } from './types/media';
-import { CatalogEpisode, episodeTag, fetchMeta, loadActiveSeriesContext, saveActiveSeriesContext } from './lib/catalog';
-import type { PlaylistItem, RoomInitialSettings } from './types/sync';
+import { CatalogEpisode, catalogEpisodeHeading, episodeTag, fetchMeta, loadActiveSeriesContext, saveActiveSeriesContext } from './lib/catalog';
+import type { PlaylistItem, RoomInitialSettings, RoomMedia } from './types/sync';
 import { logger } from './lib/logger';
 import { clearLastRoom, saveLastRoom } from './lib/lastRoom';
 import { refFromSeriesContext, refreshPlaybackReference, startPlayback, type CatalogRef } from './lib/continueWatching';
@@ -59,6 +59,24 @@ const EMPTY_PAYLOAD: MediaPayload = {
   subtitles: [],
   audioTracks: [],
 };
+
+function mediaPayloadFromRoom(media: RoomMedia): MediaPayload {
+  return {
+    url: media.url,
+    title: media.title,
+    catalogTitle: media.catalogTitle,
+    mimeType: 'video/x-matroska',
+    chapters: media.chapters ?? [],
+    subtitles: media.subtitles ?? [],
+    audioTracks: media.audioTracks ?? [],
+    fingerprint: media.fingerprint,
+  };
+}
+
+function headingFromSeries(context: CatalogSeriesContext): string | undefined {
+  const episode = context.episodes.find((entry) => entry.id === context.currentEpisodeId);
+  return catalogEpisodeHeading(context.seriesTitle, context.season, context.episode, episode?.title);
+}
 
 export default function App() {
   // Trocar o idioma remonta a árvore inteira (a troca só existe na Home, sem vídeo tocando)
@@ -120,6 +138,11 @@ export default function App() {
   const [passwordDraft, setPasswordDraft] = useState('');
   const [seriesContext, setSeriesContext] = useState<CatalogSeriesContext | null>(() => loadActiveSeriesContext());
   const seriesContextRef = useRef(seriesContext);
+  const catalogTitle = currentPayload.catalogTitle ?? (
+    seriesContext && currentPayload.title === `${seriesContext.seriesTitle} · ${episodeTag(seriesContext.season, seriesContext.episode)}`
+      ? headingFromSeries(seriesContext)
+      : undefined
+  );
 
   // Com a Home aberta e a rede livre, já baixa o player: entrar numa sala fica instantâneo
   useEffect(() => {
@@ -331,34 +354,14 @@ export default function App() {
           updateSeriesContext(null);
           setPendingSubtitles([]);
           setUnreadChatCount(0);
-          if (room.media?.url) {
-            replaceCurrentPayload({
-              url: room.media.url,
-              title: room.media.title,
-              mimeType: 'video/x-matroska',
-              chapters: room.media.chapters || [],
-              subtitles: room.media.subtitles || [],
-              audioTracks: room.media.audioTracks || [],
-              fingerprint: room.media.fingerprint,
-            });
-          } else {
-            replaceCurrentPayload(EMPTY_PAYLOAD);
-          }
+          replaceCurrentPayload(room.media?.url ? mediaPayloadFromRoom(room.media) : EMPTY_PAYLOAD);
         }
       }
       // Player vazio numa sala que já tem vídeo (ex.: o Host recarregou a página): carrega o vídeo da sala.
       // O listener de mídia só cobre espectadores, porque assume que o Host já está com o vídeo aberto.
       if (room?.media?.url && !currentUrlRef.current) {
         logger.info(`[Sala] Retomando o vídeo da sala: "${room.media.title}"`);
-        replaceCurrentPayload({
-          url: room.media.url,
-          title: room.media.title,
-          mimeType: 'video/x-matroska',
-          chapters: room.media.chapters || [],
-          subtitles: room.media.subtitles || [],
-          audioTracks: room.media.audioTracks || [],
-          fingerprint: room.media.fingerprint,
-        });
+        replaceCurrentPayload(mediaPayloadFromRoom(room.media));
       }
     });
 
@@ -370,15 +373,7 @@ export default function App() {
         startPlayback(null);
       } else if (!syncManager.isRoomHost()) {
         startPlayback(null);
-        replaceCurrentPayload({
-          url: media.url,
-          title: media.title,
-          mimeType: 'video/x-matroska',
-          chapters: media.chapters || [],
-          subtitles: media.subtitles || [],
-          audioTracks: media.audioTracks || [],
-          fingerprint: media.fingerprint,
-        });
+        replaceCurrentPayload(mediaPayloadFromRoom(media));
       }
     });
 
@@ -481,6 +476,7 @@ export default function App() {
     syncManager.emitMedia({
       url: payload.url,
       title: payload.title,
+      catalogTitle: payload.catalogTitle,
       duration: 0,
       chapters: payload.chapters,
       subtitles: payload.subtitles,
@@ -501,13 +497,17 @@ export default function App() {
       withName(() => commitMedia(payload, options, true), t('Criar sala'));
       return;
     }
-    const merged: MediaPayload = { ...payload, subtitles: [...(payload.subtitles || []), ...pendingSubtitles] };
+    const context = options.seriesContext ? { ...options.seriesContext, releaseProfile: undefined } : null;
+    const merged: MediaPayload = {
+      ...payload,
+      catalogTitle: context ? headingFromSeries(context) : undefined,
+      subtitles: [...(payload.subtitles || []), ...pendingSubtitles],
+    };
     setPendingSubtitles([]);
     setAutoPlayNext(false);
     replaceCurrentPayload(merged);
     setWatchIntent(null);
     // O menu de episódios só vale para o vídeo que veio de um episódio do catálogo; qualquer outro (link colado, filme, envio) o zera
-    const context = options.seriesContext ? { ...options.seriesContext, releaseProfile: undefined } : null;
     updateSeriesContext(context);
     startPlayback(options.continueRef ?? null); // só o que veio do catálogo vira "continuar assistindo" (e abre de onde parou)
     if (options.continueRef && options.selectedRelease) {
@@ -579,7 +579,9 @@ export default function App() {
       title: `${seriesTitle} · ${episodeTag(episode.season, episode.episode)}`,
       mimeType: streamMediaInfo(stream.url, stream.filename).mimeType,
       fingerprint: shareableFingerprint(stream.url),
-      catalogEpisode: { seriesId, seriesType, seriesTitle, episodeId: episode.id, season: episode.season, episode: episode.episode },
+      catalogEpisode: {
+        seriesId, seriesType, seriesTitle, episodeId: episode.id, season: episode.season, episode: episode.episode, episodeTitle: episode.title,
+      },
     }, status.roomId);
     switch (result.status) {
       case 'added':
@@ -598,9 +600,14 @@ export default function App() {
     (item: PlaylistItem, takeFromQueue: boolean) => {
       if (!syncManager.isRoomHost()) return;
       if (takeFromQueue) syncManager.emitPlaylistTake(item.id);
+      const episode = item.catalogEpisode;
+      const activeSeries = seriesContextRef.current;
+      const known = episode && activeSeries?.seriesId === episode.seriesId && activeSeries.seriesType === episode.seriesType ? activeSeries : null;
+      const episodeTitle = episode?.episodeTitle ?? known?.episodes.find((entry) => entry.id === episode?.episodeId)?.title;
       const payload: MediaPayload = {
         url: item.url,
         title: item.title,
+        catalogTitle: episode ? catalogEpisodeHeading(episode.seriesTitle, episode.season, episode.episode, episodeTitle) : undefined,
         mimeType: item.mimeType,
         chapters: [],
         subtitles: [],
@@ -612,9 +619,6 @@ export default function App() {
       logger.info(`[Fila] Tocando "${item.title}"`);
       setPendingSubtitles([]);
       setAutoPlayNext(true);
-      const episode = item.catalogEpisode;
-      const activeSeries = seriesContextRef.current;
-      const known = episode && activeSeries?.seriesId === episode.seriesId && activeSeries.seriesType === episode.seriesType ? activeSeries : null;
       const context: CatalogSeriesContext | null = episode ? {
         seriesId: episode.seriesId,
         seriesType: episode.seriesType,
@@ -831,6 +835,7 @@ export default function App() {
               <VideoPlayer
                 source={{ src: currentPayload.url, type: currentPayload.mimeType, fingerprint: currentPayload.fingerprint }}
                 title={currentPayload.title}
+                catalogTitle={catalogTitle}
                 chapters={currentPayload.chapters}
                 subtitles={currentPayload.subtitles}
                 audioTracks={currentPayload.audioTracks}
@@ -850,17 +855,7 @@ export default function App() {
                 roomState={roomState}
                 onSelectMember={onSelectMember}
                 fullscreenSidebar={fullscreenSidebar}
-                onMediaChangeRequested={(media) => {
-                  replaceCurrentPayload({
-                    url: media.url,
-                    title: media.title,
-                    mimeType: 'video/x-matroska',
-                    chapters: media.chapters || [],
-                    subtitles: media.subtitles || [],
-                    audioTracks: media.audioTracks || [],
-                    fingerprint: media.fingerprint,
-                  });
-                }}
+                onMediaChangeRequested={(media) => replaceCurrentPayload(mediaPayloadFromRoom(media))}
               />
             </Suspense>
           )}
