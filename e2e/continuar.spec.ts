@@ -143,6 +143,50 @@ test.describe('Continuar assistindo', () => {
     }
   });
 
+  test('o menu de contexto de um episódio no player aplica a ação à fonte selecionada', async ({ page }) => {
+    await setup(page);
+    await page.route(`http://127.0.0.1:${ADDON_PORT}/stream/series/**`, (route) => {
+      const episode = decodeURIComponent(route.request().url()).includes('tt2:1:2') ? 2 : 1;
+      return route.fulfill({
+        headers: { 'access-control-allow-origin': '*' },
+        json: { streams: [{ name: 'Teste', title: 'Filme.1080p.H264.mkv', url: `${FIXTURE_URL}?episode=${episode}` }] },
+      });
+    });
+    await playEpisodeOne(page);
+    await page.getByRole('button', { name: 'Episódios', exact: true }).click();
+    const episodes = page.locator('#player-episodes-overlay');
+    const second = episodes.getByRole('button', { name: /Segundo/ });
+    const options = episodes.getByRole('button', { name: 'Opções do episódio' }).nth(1);
+    const menu = episodes.getByRole('menu', { name: 'Opções do episódio' });
+    const play = menu.getByRole('menuitem', { name: 'Tocar agora' });
+    const queue = menu.getByRole('menuitem', { name: 'Adicionar à fila' });
+
+    await second.click({ button: 'right' });
+    await expect(play).toBeFocused();
+    await play.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(second).toBeVisible();
+    await expect(options).toBeFocused();
+
+    await options.click();
+    await expect(options).toHaveAttribute('aria-expanded', 'true');
+    await play.press('ArrowDown');
+    await expect(queue).toBeFocused();
+    await queue.press('Enter');
+    await expect(episodes.getByText('Escolha uma fonte para adicionar à fila')).toBeVisible();
+    await expect(episodes.getByRole('button', { name: 'Tocar agora' })).toHaveCount(0);
+    await episodes.getByRole('button', { name: 'Adicionar à fila' }).click();
+    await expect(episodes.getByRole('status')).toHaveText('Episódio adicionado à fila.');
+    await expect.poll(async () => (await state(page)).src).toContain('episode%3D1');
+
+    await second.press('Shift+F10');
+    await play.click();
+    await expect(episodes.getByRole('heading', { name: /S01E02.*Segundo/ })).toBeVisible();
+    await expect(episodes.getByRole('button', { name: 'Adicionar à fila' })).toHaveCount(0);
+    await episodes.getByRole('button', { name: 'Tocar agora' }).click();
+    await expect.poll(async () => (await state(page)).src).toContain('episode%3D2');
+  });
+
   test('guarda título, episódio e posição (sem o link), aparece no catálogo e o vídeo reabre onde parou', async ({ browser }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await setup(page);

@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Play, Check, AlertCircle, ListPlus, X } from 'lucide-react';
+import { ChevronLeft, Play, Check, AlertCircle, ListPlus, MoreHorizontal, X } from 'lucide-react';
 import type { CatalogEpisode } from '../lib/catalog';
 import { episodeTag, seasonOrder, useWatchedEpisodes } from '../lib/catalog';
 import type { CatalogSeriesContext } from '../types/media';
@@ -31,9 +31,18 @@ const BADGE_TONE: Record<'ok' | 'maybe' | 'no', string> = {
   no: 'text-lu-muted opacity-70',
 };
 
+type EpisodeAction = 'play' | 'queue';
+
 interface EpisodeNavigation {
   episode: CatalogEpisode;
   direction: 'direct' | 'forward' | 'back';
+  action?: EpisodeAction;
+}
+
+interface EpisodeMenuAnchor {
+  episode: CatalogEpisode;
+  trigger: HTMLButtonElement;
+  point?: { x: number; y: number };
 }
 
 const EPISODE_VIEW = 'col-start-1 row-start-1 flex flex-col gap-3 min-w-0 min-h-0 overflow-hidden';
@@ -48,6 +57,70 @@ function EpisodesHeader({ title, subtitle, onClose }: { title: string; subtitle:
       <IconButton size={36} label={t('Fechar')} onClick={onClose} tone="muted">
         <X size={18} />
       </IconButton>
+    </div>
+  );
+}
+
+function EpisodeActions({ anchor, canQueue, onSelect, onClose }: {
+  anchor: EpisodeMenuAnchor;
+  canQueue: boolean;
+  onSelect: (action: EpisodeAction) => void;
+  onClose: () => void;
+}) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  const { trigger, point } = anchor;
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const bounds = menu?.offsetParent?.getBoundingClientRect();
+    if (!menu || !bounds) return;
+    const button = trigger.getBoundingClientRect();
+    const left = point?.x ?? button.right - menu.offsetWidth;
+    const below = point?.y ?? button.bottom + 4;
+    const above = (point?.y ?? button.top - 4) - menu.offsetHeight;
+    const top = below + menu.offsetHeight <= bounds.bottom - 8 ? below : above;
+    menu.style.left = `${Math.max(8, Math.min(left - bounds.left, bounds.width - menu.offsetWidth - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(top - bounds.top, bounds.height - menu.offsetHeight - 8))}px`;
+    menu.querySelector('button')?.focus({ preventScroll: true });
+  }, [trigger, point, canQueue]);
+
+  const itemClass = 'w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium text-left text-lu-text hover:bg-white/8 focus-visible:bg-white/8 cursor-pointer';
+  return (
+    <div
+      ref={menuRef}
+      id="player-episode-actions"
+      role="menu"
+      aria-label={t('Opções do episódio')}
+      className="absolute z-50 w-44 max-w-[calc(100%-16px)] max-h-[calc(100%-16px)] overflow-auto p-1 rounded-xl bg-lu-elevated border border-lu-border shadow-[0_16px_40px_rgba(0,0,0,0.6)]"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' || e.key === 'Tab') {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+          trigger.focus({ preventScroll: true });
+          onClose();
+          return;
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+        e.preventDefault();
+        const items = Array.from(e.currentTarget.querySelectorAll('button'));
+        const current = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+          : (current + items.length + (e.key === 'ArrowDown' ? 1 : -1)) % items.length;
+        items[next]?.focus();
+      }}
+    >
+      <button type="button" role="menuitem" tabIndex={-1} className={itemClass} onClick={() => onSelect('play')}>
+        <Play size={16} className="flex-none text-lu-accent" aria-hidden="true" />
+        {t('Tocar agora')}
+      </button>
+      {canQueue && (
+        <button type="button" role="menuitem" tabIndex={-1} className={itemClass} onClick={() => onSelect('queue')}>
+          <ListPlus size={16} className="flex-none text-lu-muted" aria-hidden="true" />
+          {t('Adicionar à fila')}
+        </button>
+      )}
     </div>
   );
 }
@@ -68,6 +141,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
   useDismiss(open, onClose, containerRef, toggleRef);
 
   const [selectedSeason, setSelectedSeason] = useState<number>(seriesContext.season || 1);
+  const [episodeMenu, setEpisodeMenu] = useState<EpisodeMenuAnchor | null>(null);
   const [navigation, setNavigation] = useState<EpisodeNavigation | null>(
     initialTargetEpisode ? { episode: initialTargetEpisode, direction: 'direct' } : null,
   );
@@ -86,6 +160,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
 
   // Carrega os addons ao abrir
   useEffect(() => {
+    setEpisodeMenu(null);
     if (open) {
       setAddons(loadAddons());
       if (initialTargetEpisode) {
@@ -140,14 +215,15 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
     );
     (card ?? incoming.querySelector('h3'))?.focus({ preventScroll: true });
 
-    setNavigation(forward ? { episode: navigation.episode, direction: 'direct' } : null);
+    setNavigation(forward ? { ...navigation, direction: 'direct' } : null);
   }, [navigation, open]);
 
   if (!open) return null;
 
-  const selectEpisode = (episode: CatalogEpisode) => {
+  const selectEpisode = (episode: CatalogEpisode, action?: EpisodeAction) => {
+    setEpisodeMenu(null);
     setQueueFeedback(null);
-    setNavigation({ episode, direction: 'forward' });
+    setNavigation({ episode, direction: 'forward', action });
   };
 
   const queueEpisode = async (episode: CatalogEpisode, option: StreamOption) => {
@@ -177,12 +253,19 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
       )}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        if (episodeMenu && e.target instanceof Element && !e.target.closest('#player-episode-actions, [aria-haspopup="menu"]')) {
+          setEpisodeMenu(null);
+        }
+      }}
     >
       {showingSources && targetEpisode && (
         <div key={targetEpisode.id} ref={sourcesRef} data-episodes-view="sources" className={EPISODE_VIEW}>
           <EpisodesHeader
             title={`${episodeTag(targetEpisode.season, targetEpisode.episode)} · ${targetEpisode.title || t('Episódio {v1}', { v1: targetEpisode.episode })}`}
-            subtitle={t('Escolha uma fonte para assistir')}
+            subtitle={navigation?.action === 'queue'
+              ? t('Escolha uma fonte para adicionar à fila')
+              : t('Escolha uma fonte para assistir')}
             onClose={onClose}
           />
           {queueFeedback?.error && <p role="alert" className="m-0 text-[12px] text-lu-error">{queueFeedback.text}</p>}
@@ -265,7 +348,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                   </div>
                   {!isViewer && (
                     <div className="flex flex-wrap justify-end gap-2">
-                      {onQueueEpisodeStream && (
+                      {onQueueEpisodeStream && navigation?.action !== 'play' && (
                         <GhostButton type="button" className="!h-8 !px-2.5 gap-1.5"
                           disabled={queueingKey !== null}
                           onClick={() => void queueEpisode(targetEpisode, option)}>
@@ -273,13 +356,15 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                           {queueingKey === option.key ? t('Adicionando à fila…') : t('Adicionar à fila')}
                         </GhostButton>
                       )}
-                      <PrimaryButton type="button" className="!h-8 !px-2.5 gap-1.5" onClick={() => {
-                        onSelectEpisodeStream(targetEpisode, option);
-                        onClose();
-                      }}>
-                        <Play size={14} aria-hidden="true" />
-                        {t('Tocar agora')}
-                      </PrimaryButton>
+                      {navigation?.action !== 'queue' && (
+                        <PrimaryButton type="button" className="!h-8 !px-2.5 gap-1.5" onClick={() => {
+                          onSelectEpisodeStream(targetEpisode, option);
+                          onClose();
+                        }}>
+                          <Play size={14} aria-hidden="true" />
+                          {t('Tocar agora')}
+                        </PrimaryButton>
+                      )}
                     </div>
                   )}
                 </div>
@@ -331,111 +416,123 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
           )}
 
           {/* Lista de episódios compacta e espaçosa para mostrar mais episódios de uma vez */}
-          <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar flex flex-col gap-1.5 pr-1 min-h-0">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar flex flex-col gap-1.5 pr-1 min-h-0"
+            onScroll={() => setEpisodeMenu(null)}>
             {seasonEpisodes.map((ep) => {
               const isCurrent = ep.id === seriesContext.currentEpisodeId;
               const watched = isWatched(ep.id);
+              const menuOpen = episodeMenu?.episode.id === ep.id;
               return (
                 <div
                   key={ep.id}
-                  data-episode-id={ep.id}
-                  role="button"
-                  tabIndex={isViewer ? -1 : 0}
-                  aria-disabled={isViewer}
-                  onClick={() => {
-                    if (isViewer) return;
-                    selectEpisode(ep);
+                  onContextMenu={(e) => {
+                    const trigger = e.currentTarget.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]');
+                    if (!trigger) return;
+                    e.preventDefault();
+                    setEpisodeMenu({ episode: ep, trigger, point: { x: e.clientX, y: e.clientY } });
                   }}
                   onKeyDown={(e) => {
-                    if (isViewer) return;
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      // Sem isto o Espaço também chegaria aos atalhos do player (play/pause)
-                      e.preventDefault();
-                      e.stopPropagation();
-                      selectEpisode(ep);
-                    }
+                    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+                    const trigger = e.currentTarget.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]');
+                    if (!trigger) return;
+                    e.preventDefault();
+                    setEpisodeMenu({ episode: ep, trigger });
                   }}
                   className={cx(
-                    'w-full flex items-center gap-3 p-2 rounded-[12px] text-left transition-all group select-none',
-                    isViewer ? 'cursor-default' : 'cursor-pointer',
+                    'relative w-full flex items-center rounded-[12px] transition-colors group',
                     isCurrent
                       ? 'bg-lu-tint/70 border border-lu-accent/40 text-lu-text'
                       : 'bg-white/[0.03] hover:bg-white/8 text-lu-text border border-white/5',
                   )}
                 >
-                  {/* Thumbnail do episódio 16:9 compacta (96x54) */}
-                  <div className="relative w-24 h-[54px] min-w-[96px] max-w-[96px] min-h-[54px] max-h-[54px] shrink-0 rounded-[8px] overflow-hidden bg-lu-bg border border-white/10">
-                    {ep.thumbnail ? (
-                      <img
-                        src={ep.thumbnail}
-                        alt=""
-                        loading="lazy"
-                        className={cx('w-full h-full object-cover block transition-opacity', isCurrent && 'brightness-75')}
-                        onError={(e) => {
-                          e.currentTarget.style.display = 'none';
-                        }}
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-lu-bg text-lu-disabled font-bold text-[11px]">
-                        {episodeTag(ep.season, ep.episode)}
-                      </div>
-                    )}
+                  <button type="button" data-episode-id={ep.id} disabled={isViewer} onClick={() => selectEpisode(ep)}
+                    className="flex flex-1 items-center gap-3 p-2 min-w-0 rounded-[inherit] text-left cursor-pointer disabled:cursor-default">
+                    {/* Thumbnail do episódio 16:9 compacta (96x54) */}
+                    <span className="relative w-24 h-[54px] min-w-[96px] max-w-[96px] min-h-[54px] max-h-[54px] shrink-0 rounded-[8px] overflow-hidden bg-lu-bg border border-white/10">
+                      {ep.thumbnail ? (
+                        <img
+                          src={ep.thumbnail}
+                          alt=""
+                          loading="lazy"
+                          className={cx('w-full h-full object-cover block transition-opacity', isCurrent && 'brightness-75')}
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                        />
+                      ) : (
+                        <span className="w-full h-full flex items-center justify-center bg-lu-bg text-lu-disabled font-bold text-[11px]">
+                          {episodeTag(ep.season, ep.episode)}
+                        </span>
+                      )}
 
-                    {isCurrent ? (
-                      <span className="absolute inset-0 bg-lu-video/40 flex items-center justify-center pointer-events-none">
-                        <span className="flex items-center gap-1 text-[10px] font-bold text-white bg-lu-accent/90 px-1.5 py-0.5 rounded-full shadow">
-                          <Play size={9} className="fill-current" />
-                          <span>{t('Tocando')}</span>
+                      {isCurrent ? (
+                        <span className="absolute inset-0 bg-lu-video/40 flex items-center justify-center pointer-events-none">
+                          <span className="flex items-center gap-1 text-[10px] font-bold text-white bg-lu-accent/90 px-1.5 py-0.5 rounded-full shadow">
+                            <Play size={9} className="fill-current" />
+                            <span>{t('Tocando')}</span>
+                          </span>
+                        </span>
+                      ) : watched ? (
+                        <span
+                          title={t('Assistido')}
+                          className="absolute top-1 right-1 z-10 flex items-center justify-center w-5 h-5 rounded-full bg-lu-bg/90 border border-lu-accent/50 text-lu-accent shadow pointer-events-none"
+                        >
+                          <Check size={12} strokeWidth={2.5} />
+                        </span>
+                      ) : null}
+                    </span>
+
+                    {/* Informações: Número, título e data */}
+                    <span className="flex flex-col gap-0.5 min-w-0 flex-1 overflow-hidden justify-center">
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[13px] font-bold text-lu-accent shrink-0">
+                          {ep.episode}.
+                        </span>
+                        <span className="text-[13px] font-semibold truncate text-lu-text group-hover:text-lu-accent-hover transition-colors">
+                          {ep.title || t('Episódio {v1}', { v1: ep.episode })}
                         </span>
                       </span>
-                    ) : watched ? (
-                      <span
-                        title={t('Assistido')}
-                        className="absolute top-1 right-1 z-10 flex items-center justify-center w-5 h-5 rounded-full bg-lu-bg/90 border border-lu-accent/50 text-lu-accent shadow pointer-events-none"
-                      >
-                        <Check size={12} strokeWidth={2.5} />
-                      </span>
-                    ) : null}
-                  </div>
 
-                  {/* Informações: Número, título e data */}
-                  <div className="flex flex-col gap-0.5 min-w-0 flex-1 overflow-hidden justify-center">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-[13px] font-bold text-lu-accent shrink-0">
-                        {ep.episode}.
+                      <span className="flex items-center gap-1.5 text-[11px] text-lu-muted truncate">
+                        <span>{episodeTag(ep.season, ep.episode)}</span>
+                        {ep.released && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{new Date(ep.released).toLocaleDateString('pt-BR')}</span>
+                          </>
+                        )}
+                        {watched && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-lu-accent font-medium">{t('Assistido')}</span>
+                          </>
+                        )}
                       </span>
-                      <span className="text-[13px] font-semibold truncate text-lu-text group-hover:text-lu-accent-hover transition-colors">
-                        {ep.title || t('Episódio {v1}', { v1: ep.episode })}
-                      </span>
-                    </div>
 
-                    <div className="flex items-center gap-1.5 text-[11px] text-lu-muted truncate">
-                      <span>{episodeTag(ep.season, ep.episode)}</span>
-                      {ep.released && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{new Date(ep.released).toLocaleDateString('pt-BR')}</span>
-                        </>
+                      {ep.overview && (
+                        <span className="text-[11px] text-lu-muted truncate leading-tight mt-0.5">
+                          {ep.overview}
+                        </span>
                       )}
-                      {watched && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-lu-accent font-medium">{t('Assistido')}</span>
-                        </>
-                      )}
-                    </div>
-
-                    {ep.overview && (
-                      <p className="m-0 text-[11px] text-lu-muted truncate leading-tight mt-0.5">
-                        {ep.overview}
-                      </p>
-                    )}
-                  </div>
+                    </span>
+                  </button>
+                  {!isViewer && (
+                    <IconButton size={40} tone="muted" className="mr-1.5" label={t('Opções do episódio')}
+                      active={menuOpen} aria-haspopup="menu" aria-expanded={menuOpen}
+                      aria-controls={menuOpen ? 'player-episode-actions' : undefined}
+                      onClick={(e) => setEpisodeMenu(menuOpen ? null : { episode: ep, trigger: e.currentTarget })}>
+                      <MoreHorizontal size={19} aria-hidden="true" />
+                    </IconButton>
+                  )}
                 </div>
               );
             })}
           </div>
       </div>
+      {!isViewer && !showingSources && episodeMenu && (
+        <EpisodeActions anchor={episodeMenu} canQueue={!!onQueueEpisodeStream}
+          onClose={() => setEpisodeMenu(null)} onSelect={(action) => selectEpisode(episodeMenu.episode, action)} />
+      )}
     </div>
   );
 };

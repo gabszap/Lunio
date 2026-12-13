@@ -103,6 +103,7 @@ export const EN: Record<string, string> = {
   "Marcar temporada como assistida": "Mark season as watched",
   "Marcar temporada como não assistida": "Mark season as unwatched",
   "Escolha uma fonte para assistir": "Choose a stream to watch",
+  "Escolha uma fonte para adicionar à fila": "Choose a stream to add to the queue",
   "Voltar aos episódios": "Back to episodes",
   "Buscando streams…": "Finding streams…",
   "Apenas o Host pode trocar o episódio da sala": "Only the Host can switch the room episode",
