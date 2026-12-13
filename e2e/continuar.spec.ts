@@ -196,6 +196,63 @@ test.describe('Continuar assistindo', () => {
     await expect.poll(async () => (await state(page)).src).toContain('episode%3D2');
   });
 
+  test('reaproveita a edição entre episódios para tocar ou enfileirar e abre as fontes se ela faltar', async ({ page }) => {
+    await setup(page);
+    let offerMatchingRelease = true;
+    await page.route(`http://127.0.0.1:${ADDON_PORT}/stream/series/**`, (route) => {
+      const episode = decodeURIComponent(route.request().url()).includes('tt2:1:2') ? '02' : '01';
+      const release = (group: string, resolution: string, variant: string, name: string) => ({
+        name,
+        url: `${FIXTURE_URL}?episode=${episode}&release=${variant}`,
+        behaviorHints: { filename: `[${group}] Série Dois - ${episode} [${resolution}][H264][Multiple Subtitle].mkv` },
+      });
+      const alternatives = [
+        release('AnotherGroup', '1080p', 'another', 'Outra equipe 1080p'),
+        release('Erai-raws', '720p', '720p', 'Erai-raws 720p'),
+      ];
+      const streams = offerMatchingRelease
+        ? [...alternatives, release('Erai-raws', '1080p', 'matching', 'Filme.1080p.H264.mkv')]
+        : alternatives;
+      return route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { streams } });
+    });
+    await playEpisodeOne(page);
+    const openEpisodes = page.getByRole('button', { name: 'Episódios', exact: true });
+    const episodes = page.locator('#player-episodes-overlay');
+    const addToQueue = episodes.getByRole('menuitem', { name: 'Adicionar à fila' });
+    const play = episodes.getByRole('menuitem', { name: 'Tocar agora' });
+    const first = episodes.getByRole('button', { name: /Primeiro/ });
+    const second = episodes.getByRole('button', { name: /Segundo/ });
+    await expect.poll(() => page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('lunio_active_series_context') || '{}').releaseProfile,
+    )).toMatch(/^[0-9a-f]{64}$/);
+
+    await openEpisodes.click();
+    await second.click();
+    await addToQueue.click();
+    await expect(episodes.getByRole('status')).toHaveText('Episódio adicionado à fila.');
+    await expect.poll(async () => (await state(page)).src).toContain('episode%3D01');
+    await episodes.getByRole('button', { name: 'Fechar' }).click();
+
+    await page.getByRole('tab', { name: /Fila/ }).click();
+    await page.getByRole('region', { name: 'Fila de vídeos' }).getByRole('button', { name: 'Tocar agora' }).click();
+    await expect.poll(async () => (await state(page)).src).toContain('episode%3D02%26release%3Dmatching');
+
+    await openEpisodes.click();
+    await first.click();
+    await play.click();
+    await expect(episodes).toHaveCount(0);
+    await expect.poll(async () => (await state(page)).src).toContain('episode%3D01%26release%3Dmatching');
+
+    offerMatchingRelease = false;
+    await openEpisodes.click();
+    await second.click();
+    await play.click();
+    await expect(episodes.getByText('Escolha uma fonte para assistir')).toBeVisible();
+    await expect.poll(async () => (await state(page)).src).toContain('episode%3D01');
+    await episodes.getByRole('button', { name: /Outra equipe 1080p/ }).click();
+    await expect.poll(async () => (await state(page)).src).toContain('episode%3D02%26release%3Danother');
+  });
+
   test('guarda título, episódio e posição (sem o link), aparece no catálogo e o vídeo reabre onde parou', async ({ browser }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await setup(page);

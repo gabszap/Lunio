@@ -212,6 +212,8 @@ export interface CatalogSeriesContext {
   /** Capa da série (para o "continuar assistindo"). */
   seriesPoster?: string;
   currentEpisodeId: string;
+  /** Hash local da edição do episódio que está tocando. */
+  releaseProfile?: string;
   season: number;
   episode: number;
   episodes: Array<{

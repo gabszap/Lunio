@@ -29,7 +29,7 @@ import type { PlaylistItem, RoomInitialSettings } from './types/sync';
 import { logger } from './lib/logger';
 import { clearLastRoom, saveLastRoom } from './lib/lastRoom';
 import { refFromSeriesContext, refreshPlaybackReference, startPlayback, type CatalogRef } from './lib/continueWatching';
-import { releaseDigest, rememberLastUsedRelease, rememberPlayedQueuedRelease, rememberQueuedRelease } from './lib/lastUsedRelease';
+import { episodeReleaseProfile, queuedEpisodeReleaseProfile, releaseDigest, rememberLastUsedRelease, rememberPlayedQueuedRelease, rememberQueuedRelease } from './lib/lastUsedRelease';
 import { describeSourceForLog } from './lib/mediaLog';
 import { shareableFingerprint } from './lib/media';
 import { discordManager, DiscordContextState } from './lib/discord';
@@ -507,10 +507,16 @@ export default function App() {
     replaceCurrentPayload(merged);
     setWatchIntent(null);
     // O menu de episódios só vale para o vídeo que veio de um episódio do catálogo; qualquer outro (link colado, filme, envio) o zera
-    updateSeriesContext(options.seriesContext ?? null);
+    const context = options.seriesContext ? { ...options.seriesContext, releaseProfile: undefined } : null;
+    updateSeriesContext(context);
     startPlayback(options.continueRef ?? null); // só o que veio do catálogo vira "continuar assistindo" (e abre de onde parou)
     if (options.continueRef && options.selectedRelease) {
       void rememberLastUsedRelease(options.continueRef, options.selectedRelease);
+    }
+    if (context && options.selectedRelease) {
+      void episodeReleaseProfile(options.selectedRelease).then((releaseProfile) => {
+        if (releaseProfile && seriesContextRef.current === context) updateSeriesContext({ ...context, releaseProfile });
+      });
     }
     if (options.recent) setRecentStreams((prev) => pushRecentStream(prev, merged.url, merged.title || ''));
     logger.info(`[Mídia] Abrindo "${merged.title}" (${describeSourceForLog(merged.url)})`);
@@ -567,7 +573,7 @@ export default function App() {
     const status = syncManager.getStatus();
     if (!seriesContext || !status.isConnected || !status.isHost) return t('Só o Host conectado pode adicionar episódios à fila.');
     const { seriesId, seriesType, seriesTitle } = seriesContext;
-    const digest = await releaseDigest(stream);
+    const [digest, profile] = await Promise.all([releaseDigest(stream), episodeReleaseProfile(stream)]);
     const result = await syncManager.addPlaylistItemConfirmed({
       url: stream.url,
       title: `${seriesTitle} · ${episodeTag(episode.season, episode.episode)}`,
@@ -577,7 +583,7 @@ export default function App() {
     }, status.roomId);
     switch (result.status) {
       case 'added':
-        rememberQueuedRelease(result.itemId, digest);
+        rememberQueuedRelease(result.itemId, digest, profile);
         return null;
       case 'forbidden': return t('Só o Host conectado pode adicionar episódios à fila.');
       case 'invalid-url': return t('O link da fonte é inválido ou longo demais.');
@@ -615,6 +621,7 @@ export default function App() {
         seriesTitle: episode.seriesTitle,
         seriesPoster: known?.seriesPoster,
         currentEpisodeId: episode.episodeId,
+        releaseProfile: takeFromQueue ? queuedEpisodeReleaseProfile(item.id) : undefined,
         season: episode.season,
         episode: episode.episode,
         episodes: known?.episodes ?? [],

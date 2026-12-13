@@ -106,6 +106,8 @@ export const EN: Record<string, string> = {
   "Escolha uma fonte para adicionar à fila": "Choose a stream to add to the queue",
   "Voltar aos episódios": "Back to episodes",
   "Buscando streams…": "Finding streams…",
+  "Buscando o mesmo release…": "Finding the same release…",
+  "Escolher fonte manualmente": "Choose a source manually",
   "Apenas o Host pode trocar o episódio da sala": "Only the Host can switch the room episode",
   "Tocando": "Playing",
   "Nota do IMDb": "IMDb rating",

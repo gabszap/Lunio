@@ -339,7 +339,8 @@ export function parseSeriesContext(value: unknown): CatalogSeriesContext | null 
     });
   }
   const seriesPoster = typeof v.seriesPoster === 'string' && /^https?:\/\//i.test(v.seriesPoster) ? v.seriesPoster.slice(0, 600) : undefined;
-  return { seriesId, seriesTitle, seriesType, seriesPoster, currentEpisodeId, season, episode, episodes };
+  const releaseProfile = typeof v.releaseProfile === 'string' && /^[0-9a-f]{64}$/.test(v.releaseProfile) ? v.releaseProfile : undefined;
+  return { seriesId, seriesTitle, seriesType, seriesPoster, currentEpisodeId, releaseProfile, season, episode, episodes };
 }
 
 export function loadActiveSeriesContext(): CatalogSeriesContext | null {

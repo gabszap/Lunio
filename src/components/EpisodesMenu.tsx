@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Play, Check, AlertCircle, ListPlus, MoreHorizontal, X } from 'lucide-react';
 import type { CatalogEpisode } from '../lib/catalog';
 import { episodeTag, seasonOrder, useWatchedEpisodes } from '../lib/catalog';
@@ -11,6 +11,7 @@ import { LastUsedReleaseBadge } from './catalog/StreamList';
 import { Badge, IconButton, Spinner, cx, useDismiss } from './ui';
 import { t } from '../lib/i18n';
 import { discordManager } from '../lib/discord';
+import { findEquivalentEpisodeRelease } from '../lib/lastUsedRelease';
 
 interface EpisodesOverlayProps {
   seriesContext: CatalogSeriesContext;
@@ -37,6 +38,7 @@ interface EpisodeNavigation {
   episode: CatalogEpisode;
   direction: 'direct' | 'forward' | 'back';
   action: EpisodeAction;
+  releaseMatch?: { profile: string; currentEpisodeId: string };
 }
 
 interface EpisodeMenuAnchor {
@@ -204,6 +206,9 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
 
   const { state: streamsState, retry, lastUsedKey } = useStreams(addons, streamTarget);
   const inDiscord = discordManager.isDiscordActivity();
+  const releaseMatch = navigation?.releaseMatch;
+  const matchingRelease = Boolean(releaseMatch && releaseMatch.currentEpisodeId === seriesContext.currentEpisodeId &&
+    releaseMatch.profile === seriesContext.releaseProfile && addons.length && !inDiscord && !isViewer);
 
   useLayoutEffect(() => {
     if (!open || !navigation || navigation.direction === 'direct') return;
@@ -219,12 +224,12 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
     setNavigation(forward ? { ...navigation, direction: 'direct' } : null);
   }, [navigation, open]);
 
-  if (!open) return null;
-
   const selectEpisode = (episode: CatalogEpisode, action: EpisodeAction) => {
     setEpisodeMenu(null);
     setQueueFeedback(null);
-    setNavigation({ episode, direction: 'forward', action });
+    const { releaseProfile, currentEpisodeId } = seriesContext;
+    const releaseMatch = releaseProfile ? { profile: releaseProfile, currentEpisodeId } : undefined;
+    setNavigation({ episode, direction: 'forward', action, releaseMatch });
   };
 
   const queueEpisode = async (episode: CatalogEpisode, option: StreamOption) => {
@@ -240,6 +245,33 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
     setQueueFeedback({ text: error ?? t('Episódio adicionado à fila.'), error: error !== null });
     if (!error) setNavigation({ episode, direction: 'back', action: 'queue' });
   };
+
+  const selectStream = (episode: CatalogEpisode, option: StreamOption, action: EpisodeAction) => {
+    if (isViewer) return;
+    if (action === 'queue') {
+      void queueEpisode(episode, option);
+      return;
+    }
+    onSelectEpisodeStream(episode, option);
+    onClose();
+  };
+
+  const applyMatchedRelease = useEffectEvent((request: EpisodeNavigation, option: StreamOption | null) => {
+    if (!open || !matchingRelease || navigation !== request) return;
+    setNavigation({ ...request, releaseMatch: undefined });
+    if (option) selectStream(request.episode, option, request.action);
+  });
+
+  useEffect(() => {
+    if (!open || !showingSources || !matchingRelease || !navigation?.releaseMatch || streamsState.status !== 'done') return;
+    let cancelled = false;
+    void findEquivalentEpisodeRelease(navigation.releaseMatch.profile, streamsState.options).then((option) => {
+      if (!cancelled) applyMatchedRelease(navigation, option);
+    });
+    return () => { cancelled = true; };
+  }, [matchingRelease, navigation, open, showingSources, streamsState.status, streamsState.options]);
+
+  if (!open) return null;
 
   return (
     <div
@@ -264,7 +296,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
         <div key={targetEpisode.id} ref={sourcesRef} data-episodes-view="sources" className={EPISODE_VIEW}>
           <EpisodesHeader
             title={`${episodeTag(targetEpisode.season, targetEpisode.episode)} · ${targetEpisode.title || t('Episódio {v1}', { v1: targetEpisode.episode })}`}
-            subtitle={queueAction
+            subtitle={matchingRelease ? t('Buscando o mesmo release…') : queueAction
               ? t('Escolha uma fonte para adicionar à fila')
               : t('Escolha uma fonte para assistir')}
             onClose={onClose}
@@ -291,14 +323,21 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
             <p className="m-0 text-center text-[13px] text-lu-muted py-6">{t('Nenhum addon configurado. Adicione um na aba Catálogo.')}</p>
           ) : null}
 
-          {!inDiscord && addons.length > 0 && streamsState.status === 'loading' && (
+          {matchingRelease && (
+            <button type="button" onClick={() => setNavigation({ ...navigation, releaseMatch: undefined })}
+              className="self-start text-[13px] text-lu-accent hover:text-lu-accent-hover cursor-pointer">
+              {t('Escolher fonte manualmente')}
+            </button>
+          )}
+
+          {!inDiscord && addons.length > 0 && (matchingRelease || streamsState.status === 'loading') && (
             <div className="flex-1 flex flex-col items-center justify-center py-8 gap-2">
               <Spinner size={24} className="text-lu-accent" />
-              <span className="text-[13px] text-lu-muted">{t('Buscando streams…')}</span>
+              {!matchingRelease && <span className="text-[13px] text-lu-muted">{t('Buscando streams…')}</span>}
             </div>
           )}
 
-          {!inDiscord && addons.length > 0 && streamsState.status === 'done' && streamsState.options.length === 0 && (
+          {!matchingRelease && !inDiscord && addons.length > 0 && streamsState.status === 'done' && streamsState.options.length === 0 && (
             <div className="flex-1 flex items-center justify-center">
               <p className="m-0 text-center text-[13px] text-lu-muted py-6">
                 {t('Nenhum stream encontrado')}
@@ -306,7 +345,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
             </div>
           )}
 
-          {!inDiscord && addons.length > 0 && streamsState.failedSources > 0 && (
+          {!matchingRelease && !inDiscord && addons.length > 0 && streamsState.failedSources > 0 && (
             <div className="flex items-center gap-2 text-[12px] text-lu-muted flex-none">
               <span>{streamsState.failedSources === 1 ? t('1 addon falhou') : t('{n} addons falharam', { n: streamsState.failedSources })}</span>
               <button type="button" onClick={retry} className="text-lu-accent hover:text-lu-accent-hover cursor-pointer">
@@ -315,21 +354,14 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
             </div>
           )}
 
-          {!inDiscord && streamsState.options.length > 0 && (
+          {!matchingRelease && !inDiscord && streamsState.options.length > 0 && (
             <div className="flex-1 flex flex-col gap-2.5 overflow-y-auto overflow-x-hidden custom-scrollbar pr-1">
               {streamsState.options.map((option) => (
                 <button
                   key={option.key}
                   type="button"
                   disabled={isViewer || queueing || (queueAction && !onQueueEpisodeStream)}
-                  onClick={() => {
-                    if (queueAction) {
-                      void queueEpisode(targetEpisode, option);
-                      return;
-                    }
-                    onSelectEpisodeStream(targetEpisode, option);
-                    onClose();
-                  }}
+                  onClick={() => selectStream(targetEpisode, option, navigation.action)}
                   className={cx(
                     'flex items-start gap-3 p-3 rounded-[14px] bg-lu-bg border border-lu-border text-lu-text text-left transition-colors enabled:cursor-pointer enabled:hover:border-lu-accent/50 enabled:hover:bg-lu-surface',
                     option.level === 'no' && 'opacity-70',
