@@ -104,6 +104,33 @@ describe('aviso de reconexão', () => {
   });
 });
 
+it('correlaciona confirmações da fila e encerra pedidos pendentes quando a conexão cai', async () => {
+  const { syncManager } = await import('./sync');
+  syncManager.connect('SALA');
+  const socket = FakeWebSocket.last;
+  socket.open();
+  socket.receive({
+    type: 'room:state', assignedUserId: 'host',
+    state: { roomId: 'SALA', media: null, hostId: 'host', members: [], playback: { playing: false, position: 0, rate: 1, updatedAt: Date.now() } },
+  });
+  const queue = (suffix: string) => syncManager.addPlaylistItemConfirmed({ url: `https://cdn.test/${suffix}.mp4`, title: suffix }, 'SALA');
+  const first = queue('1');
+  const second = queue('2');
+  const sent = socket.sent.map((data) => JSON.parse(data)).filter((message) => message.type === 'playlist:add');
+  expect(sent).toHaveLength(2);
+  socket.receive({ type: 'playlist:add:result', requestId: sent[1].requestId, result: { status: 'added', itemId: 'pl_2' } });
+  await expect(second).resolves.toEqual({ status: 'added', itemId: 'pl_2' });
+  socket.receive({ type: 'playlist:add:result', requestId: sent[0].requestId, result: { status: 'duplicate' } });
+  await expect(first).resolves.toEqual({ status: 'duplicate' });
+
+  const timedOut = queue('3');
+  vi.advanceTimersByTime(8_000);
+  await expect(timedOut).resolves.toEqual({ status: 'unconfirmed' });
+  const disconnected = queue('4');
+  socket.drop();
+  await expect(disconnected).resolves.toEqual({ status: 'unconfirmed' });
+});
+
 it('espera o estado da sala ao reconectar ou receber uma geração nova para a mesma URL', async () => {
   const { syncManager } = await import('./sync');
   const source = 'https://cdn.test/episodio.mp4';

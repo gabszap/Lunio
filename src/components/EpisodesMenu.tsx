@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Play, Check, AlertCircle, X } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, Play, Check, AlertCircle, ListPlus, X } from 'lucide-react';
 import type { CatalogEpisode } from '../lib/catalog';
 import { episodeTag, seasonOrder, useWatchedEpisodes } from '../lib/catalog';
 import type { CatalogSeriesContext } from '../types/media';
@@ -8,7 +8,7 @@ import type { StreamOption, StreamTarget } from '../lib/streams';
 import { playabilityLabel, playabilityReasonText } from '../lib/streamPlayability';
 import { useStreams } from './catalog/useStreams';
 import { LastUsedReleaseBadge } from './catalog/StreamList';
-import { Badge, IconButton, Spinner, cx, useDismiss } from './ui';
+import { Badge, GhostButton, IconButton, PrimaryButton, Spinner, cx, useDismiss } from './ui';
 import { t } from '../lib/i18n';
 import { discordManager } from '../lib/discord';
 
@@ -19,6 +19,7 @@ interface EpisodesOverlayProps {
   /** Botão que abre o overlay: um clique nele não conta como "fora" (senão o mousedown fecha e o click reabre). */
   toggleRef?: React.RefObject<HTMLElement | null>;
   onSelectEpisodeStream: (episode: CatalogEpisode, stream: StreamOption) => void;
+  onQueueEpisodeStream?: (episode: CatalogEpisode, stream: StreamOption) => Promise<string | null>;
   /** Quando definido ao abrir, já pula direto para as fontes deste episódio (ex.: cartão "Próximo episódio"). */
   initialTargetEpisode?: CatalogEpisode | null;
   isViewer?: boolean;
@@ -30,22 +31,58 @@ const BADGE_TONE: Record<'ok' | 'maybe' | 'no', string> = {
   no: 'text-lu-muted opacity-70',
 };
 
+interface EpisodeNavigation {
+  episode: CatalogEpisode;
+  direction: 'direct' | 'forward' | 'back';
+}
+
+const EPISODE_VIEW = 'col-start-1 row-start-1 flex flex-col gap-3 min-w-0 min-h-0 overflow-hidden';
+
+function EpisodesHeader({ title, subtitle, onClose }: { title: string; subtitle: string; onClose: () => void }) {
+  return (
+    <div className="flex items-center justify-between pb-1 flex-none border-b border-lu-border">
+      <div className="min-w-0 flex-1">
+        <h3 tabIndex={-1} className="m-0 text-[17px] font-bold text-lu-text tracking-tight truncate">{title}</h3>
+        <p className="m-0 text-[12px] text-lu-muted truncate">{subtitle}</p>
+      </div>
+      <IconButton size={36} label={t('Fechar')} onClick={onClose} tone="muted">
+        <X size={18} />
+      </IconButton>
+    </div>
+  );
+}
+
 export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
   seriesContext,
   open,
   onClose,
   toggleRef,
   onSelectEpisodeStream,
+  onQueueEpisodeStream,
   initialTargetEpisode = null,
   isViewer = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const sourcesRef = useRef<HTMLDivElement>(null);
   useDismiss(open, onClose, containerRef, toggleRef);
 
   const [selectedSeason, setSelectedSeason] = useState<number>(seriesContext.season || 1);
-  const [targetEpisode, setTargetEpisode] = useState<CatalogEpisode | null>(initialTargetEpisode);
+  const [navigation, setNavigation] = useState<EpisodeNavigation | null>(
+    initialTargetEpisode ? { episode: initialTargetEpisode, direction: 'direct' } : null,
+  );
+  const targetEpisode = navigation?.episode ?? null;
+  const showingSources = navigation?.direction === 'direct' || navigation?.direction === 'forward';
+  const [queueFeedback, setQueueFeedback] = useState<{ text: string; error: boolean } | null>(null);
+  const queueAttempt = useRef<symbol | null>(null);
+  const [queueingKey, setQueueingKey] = useState<string | null>(null);
   const [addons, setAddons] = useState<VideoAddon[]>([]);
   const { isWatched } = useWatchedEpisodes();
+
+  useLayoutEffect(() => {
+    setQueueingKey(null);
+    return () => { queueAttempt.current = null; };
+  }, [open, initialTargetEpisode]);
 
   // Carrega os addons ao abrir
   useEffect(() => {
@@ -53,10 +90,11 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
       setAddons(loadAddons());
       if (initialTargetEpisode) {
         setSelectedSeason(initialTargetEpisode.season);
-        setTargetEpisode(initialTargetEpisode);
+        setNavigation({ episode: initialTargetEpisode, direction: 'direct' });
       }
     } else {
-      setTargetEpisode(null);
+      setNavigation(null);
+      setQueueFeedback(null);
     }
   }, [open, initialTargetEpisode]);
 
@@ -91,7 +129,40 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
   const { state: streamsState, retry, lastUsedKey } = useStreams(addons, streamTarget);
   const inDiscord = discordManager.isDiscordActivity();
 
+  useLayoutEffect(() => {
+    if (!open || !navigation || navigation.direction === 'direct') return;
+    const forward = navigation.direction === 'forward';
+    const incoming = forward ? sourcesRef.current : listRef.current;
+    if (!incoming) return;
+
+    const card = forward ? null : incoming.querySelector<HTMLElement>(
+      `[data-episode-id="${CSS.escape(navigation.episode.id)}"]`,
+    );
+    (card ?? incoming.querySelector('h3'))?.focus({ preventScroll: true });
+
+    setNavigation(forward ? { episode: navigation.episode, direction: 'direct' } : null);
+  }, [navigation, open]);
+
   if (!open) return null;
+
+  const selectEpisode = (episode: CatalogEpisode) => {
+    setQueueFeedback(null);
+    setNavigation({ episode, direction: 'forward' });
+  };
+
+  const queueEpisode = async (episode: CatalogEpisode, option: StreamOption) => {
+    if (!onQueueEpisodeStream || queueAttempt.current) return;
+    const attempt = Symbol();
+    queueAttempt.current = attempt;
+    setQueueingKey(option.key);
+    setQueueFeedback(null);
+    const error = await onQueueEpisodeStream(episode, option).catch(() => t('A sala não confirmou a inclusão na fila.'));
+    if (queueAttempt.current !== attempt) return;
+    queueAttempt.current = null;
+    setQueueingKey(null);
+    setQueueFeedback({ text: error ?? t('Episódio adicionado à fila.'), error: error !== null });
+    if (!error) setNavigation({ episode, direction: 'back' });
+  };
 
   return (
     <div
@@ -99,37 +170,30 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
       id="player-episodes-overlay"
       className={cx(
         'absolute right-3 sm:right-4 top-3 sm:top-4 bottom-16 sm:bottom-20 z-40',
-        targetEpisode ? 'w-[min(580px,calc(100%-24px))]' : 'w-[min(520px,calc(100%-24px))]',
-        'transition-[width] duration-200 ease-out',
+        showingSources ? 'w-[min(580px,calc(100%-24px))]' : 'w-[min(520px,calc(100%-24px))]',
+        'transition-[width] duration-200 ease-out motion-reduce:transition-none',
         'rounded-[18px] bg-lu-bg2/96 border border-lu-border-strong shadow-[0_24px_64px_rgba(0,0,0,0.75)]',
-        'backdrop-blur-xl p-4 flex flex-col gap-3 pointer-events-auto select-none overflow-hidden',
+        'backdrop-blur-xl p-4 grid grid-cols-1 grid-rows-[minmax(0,1fr)] pointer-events-auto select-none overflow-hidden',
       )}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
-      {/* Cabeçalho */}
-      <div className="flex items-center justify-between pb-1 flex-none border-b border-lu-border">
-        <div className="min-w-0 flex-1">
-          <h3 className="m-0 text-[17px] font-bold text-lu-text tracking-tight truncate">
-            {targetEpisode
-              ? `${episodeTag(targetEpisode.season, targetEpisode.episode)} · ${targetEpisode.title || t('Episódio {v1}', { v1: targetEpisode.episode })}`
-              : t('Episódios')}
-          </h3>
-          <p className="m-0 text-[12px] text-lu-muted truncate">
-            {targetEpisode ? t('Escolha uma fonte para assistir') : seriesContext.seriesTitle}
-          </p>
-        </div>
-        <IconButton size={36} label={t('Fechar')} onClick={onClose} tone="muted">
-          <X size={18} />
-        </IconButton>
-      </div>
-
-      {targetEpisode ? (
-        // Visão 2: Fontes do episódio selecionado (com expansão dinâmica para 560px e texto completo legível)
-        <div className="flex-1 flex flex-col gap-2 min-h-0 overflow-hidden">
+      {showingSources && targetEpisode && (
+        <div key={targetEpisode.id} ref={sourcesRef} data-episodes-view="sources" className={EPISODE_VIEW}>
+          <EpisodesHeader
+            title={`${episodeTag(targetEpisode.season, targetEpisode.episode)} · ${targetEpisode.title || t('Episódio {v1}', { v1: targetEpisode.episode })}`}
+            subtitle={t('Escolha uma fonte para assistir')}
+            onClose={onClose}
+          />
+          {queueFeedback?.error && <p role="alert" className="m-0 text-[12px] text-lu-error">{queueFeedback.text}</p>}
           <button
             type="button"
-            onClick={() => setTargetEpisode(null)}
+            onClick={() => {
+              queueAttempt.current = null;
+              setQueueingKey(null);
+              setQueueFeedback(null);
+              setNavigation({ episode: targetEpisode, direction: 'back' });
+            }}
             className="self-start inline-flex items-center gap-1.5 px-2 py-1 -ml-1 text-[13px] font-medium text-lu-muted hover:text-lu-text rounded-md transition-colors cursor-pointer"
           >
             <ChevronLeft size={16} />
@@ -169,50 +233,67 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
           {!inDiscord && streamsState.options.length > 0 && (
             <div className="flex-1 flex flex-col gap-2.5 overflow-y-auto overflow-x-hidden custom-scrollbar pr-1">
               {streamsState.options.map((option) => (
-                <button
+                <div
                   key={option.key}
-                  type="button"
-                  title={option.description ? `${option.title}\n\n${option.description}` : option.title}
-                  onClick={() => {
-                    onSelectEpisodeStream(targetEpisode, option);
-                    onClose();
-                    setTargetEpisode(null);
-                  }}
                   className={cx(
-                    'w-full flex items-start justify-between gap-3 p-3 rounded-[14px] bg-lu-bg border border-lu-border text-left cursor-pointer transition-all',
-                    'hover:bg-white/8 hover:border-lu-border-strong text-lu-text group',
+                    'flex flex-col gap-3 p-3 rounded-[14px] bg-lu-bg border border-lu-border text-lu-text',
                     option.level === 'no' && 'opacity-70',
                   )}
                 >
-                  <span className="flex flex-col min-w-0 flex-1 gap-1">
-                    <span className="flex items-center gap-2">
-                      <span className="text-[11px] text-lu-muted truncate">{option.sourceName}</span>
-                      {option.key === lastUsedKey && <LastUsedReleaseBadge />}
-                    </span>
-                    {option.title && (
-                      <span className="text-[13px] font-semibold whitespace-pre-line break-words text-lu-text group-hover:text-lu-accent-hover transition-colors">
-                        {option.title}
+                  <div className="flex items-start gap-3">
+                    <span className="flex flex-col min-w-0 flex-1 gap-1">
+                      <span className="flex items-center gap-2">
+                        <span className="text-[11px] text-lu-muted truncate">{option.sourceName}</span>
+                        {option.key === lastUsedKey && <LastUsedReleaseBadge />}
                       </span>
-                    )}
-                    {option.description && (
-                      <span className="text-[12px] leading-relaxed text-lu-muted whitespace-pre-line break-words">
-                        {option.description}
-                      </span>
-                    )}
-                  </span>
-                  <Badge className={cx('flex-none text-[11px] px-2 py-0.5', BADGE_TONE[option.level])}>
-                    <span title={option.reasons.map(playabilityReasonText).join('\n') || undefined}>
-                      {playabilityLabel(option.level, option.reasons)}
+                      {option.title && (
+                        <span className="text-[13px] font-semibold whitespace-pre-line break-words text-lu-text">
+                          {option.title}
+                        </span>
+                      )}
+                      {option.description && (
+                        <span className="text-[12px] leading-relaxed text-lu-muted whitespace-pre-line break-words">
+                          {option.description}
+                        </span>
+                      )}
                     </span>
-                  </Badge>
-                </button>
+                    <Badge className={cx('flex-none text-[11px] px-2 py-0.5', BADGE_TONE[option.level])}>
+                      <span title={option.reasons.map(playabilityReasonText).join('\n') || undefined}>
+                        {playabilityLabel(option.level, option.reasons)}
+                      </span>
+                    </Badge>
+                  </div>
+                  {!isViewer && (
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {onQueueEpisodeStream && (
+                        <GhostButton type="button" className="!h-8 !px-2.5 gap-1.5"
+                          disabled={queueingKey !== null}
+                          onClick={() => void queueEpisode(targetEpisode, option)}>
+                          <ListPlus size={15} aria-hidden="true" />
+                          {queueingKey === option.key ? t('Adicionando à fila…') : t('Adicionar à fila')}
+                        </GhostButton>
+                      )}
+                      <PrimaryButton type="button" className="!h-8 !px-2.5 gap-1.5" onClick={() => {
+                        onSelectEpisodeStream(targetEpisode, option);
+                        onClose();
+                      }}>
+                        <Play size={14} aria-hidden="true" />
+                        {t('Tocar agora')}
+                      </PrimaryButton>
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           )}
         </div>
-      ) : (
-        // Visão 1: Seletor de temporadas em bolas com 'S' + Lista de episódios com thumb fixa 112x63 sem esticar
-        <div className="flex-1 flex flex-col gap-3 min-h-0 overflow-hidden">
+      )}
+      <div ref={listRef} data-episodes-view="list" inert={showingSources}
+        className={cx(EPISODE_VIEW, showingSources && 'opacity-0')}>
+          <EpisodesHeader title={t('Episódios')} subtitle={seriesContext.seriesTitle} onClose={onClose} />
+          {queueFeedback && !queueFeedback.error && (
+            <p role="status" className="m-0 text-[12px] text-lu-success">{queueFeedback.text}</p>
+          )}
           {isViewer && (
             <div className="flex items-center gap-2 p-2 rounded-lg bg-lu-tint/50 text-[12px] text-lu-accent flex-none">
               <AlertCircle size={15} className="flex-none" />
@@ -257,12 +338,13 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
               return (
                 <div
                   key={ep.id}
+                  data-episode-id={ep.id}
                   role="button"
                   tabIndex={isViewer ? -1 : 0}
                   aria-disabled={isViewer}
                   onClick={() => {
                     if (isViewer) return;
-                    setTargetEpisode(ep);
+                    selectEpisode(ep);
                   }}
                   onKeyDown={(e) => {
                     if (isViewer) return;
@@ -270,7 +352,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                       // Sem isto o Espaço também chegaria aos atalhos do player (play/pause)
                       e.preventDefault();
                       e.stopPropagation();
-                      setTargetEpisode(ep);
+                      selectEpisode(ep);
                     }
                   }}
                   className={cx(
@@ -353,8 +435,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
               );
             })}
           </div>
-        </div>
-      )}
+      </div>
     </div>
   );
 };

@@ -49,7 +49,7 @@ export function usePlayerShortcuts(a: {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable ||
-        target.closest?.('[role="dialog"], [role="alertdialog"]')) {
+        target.closest?.('[role="dialog"], [role="alertdialog"], #player-episodes-overlay')) {
         return;
       }
       if (e.code === 'Space' && target.closest?.('button, [role="button"]')) return;

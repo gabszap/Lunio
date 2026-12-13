@@ -106,6 +106,7 @@ interface PlayerControlsProps {
   onAddSubtitle?: () => void;
   seriesContext?: CatalogSeriesContext | null;
   onSelectEpisodeStream?: (episode: CatalogEpisode, stream: StreamOption) => void;
+  onQueueEpisodeStream?: (episode: CatalogEpisode, stream: StreamOption) => Promise<string | null>;
   /** Abre o overlay de episódios diretamente em um episódio alvo (ex.: cartão "Próximo episódio"). */
   externalEpisodesTarget?: CatalogEpisode | null;
   onExternalEpisodesTargetConsumed?: () => void;
@@ -306,6 +307,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   onAddSubtitle,
   seriesContext,
   onSelectEpisodeStream,
+  onQueueEpisodeStream,
   externalEpisodesTarget,
   onExternalEpisodesTargetConsumed,
   onNext,
@@ -406,6 +408,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
           onClose={closeMenu}
           toggleRef={episodesToggleRef}
           onSelectEpisodeStream={onSelectEpisodeStream}
+          onQueueEpisodeStream={onQueueEpisodeStream}
           initialTargetEpisode={episodesTarget}
           isViewer={isViewer}
         />
@@ -718,7 +721,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
             )}
 
             {seriesContext && onSelectEpisodeStream && (
-              <div ref={episodesToggleRef} className="hidden sm:inline-flex">
+              <div ref={episodesToggleRef} className="inline-flex">
                 <IconButton
                   id="btn-episodes-menu-toggle"
                   label={t('Episódios')}

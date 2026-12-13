@@ -4,17 +4,18 @@ import type { StreamOption, StreamTarget } from './streams';
 
 export const LAST_RELEASE_KEY = 'lunio_last_releases';
 export const LAST_RELEASE_CHANGE = 'lunio:last-release-changed';
+const QUEUED_RELEASE_KEY = 'lunio_queued_releases';
 const MAX_ENTRIES = 100;
 
-type ReleaseEntry = [contentKey: string, digest: string];
+type ReleaseEntry = [key: string, digest: string];
 
 function contentKey(target: StreamTarget): string {
   return JSON.stringify([target.type, target.seriesId ?? null, target.videoId]);
 }
 
-function loadReleases(): ReleaseEntry[] {
+function loadReleases(storageKey = LAST_RELEASE_KEY): ReleaseEntry[] {
   try {
-    const entries: unknown = JSON.parse(localStorage.getItem(LAST_RELEASE_KEY) || '[]');
+    const entries: unknown = JSON.parse(localStorage.getItem(storageKey) || '[]');
     if (!Array.isArray(entries)) return [];
     return entries.filter((entry): entry is ReleaseEntry =>
       Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string' && entry[0].length <= 500 &&
@@ -26,7 +27,7 @@ function loadReleases(): ReleaseEntry[] {
 }
 
 /** Identifica o arquivo dentro do addon, sem guardar títulos, tokens ou links. */
-async function releaseDigest(stream: StreamOption, legacy = false): Promise<string | null> {
+export async function releaseDigest(stream: StreamOption, legacy = false): Promise<string | null> {
   const parsed = parseStreamIdentity(stream.url);
   const infoHash = stream.infoHash ?? parsed.infoHash;
   const fileIndex = stream.fileIndex ?? parsed.fileIndex;
@@ -50,13 +51,13 @@ async function releaseDigest(stream: StreamOption, legacy = false): Promise<stri
 
 let writes = Promise.resolve();
 
-export function rememberLastUsedRelease(ref: ContinueRef, stream: StreamOption): Promise<void> {
+function saveWhenPlayed(ref: ContinueRef, selectedDigest: Promise<string | null>): Promise<void> {
   const target: StreamTarget = ref.episode
     ? { type: ref.type === 'anime' ? 'anime' : 'series', seriesId: ref.id, videoId: ref.episode.videoId }
     : { type: 'movie', videoId: ref.id };
   const key = contentKey(target);
   writes = writes.then(async () => {
-    const digest = await releaseDigest(stream);
+    const digest = await selectedDigest;
     if (!digest) return;
     const entries: ReleaseEntry[] = [[key, digest], ...loadReleases().filter(([id]) => id !== key)];
     localStorage.setItem(LAST_RELEASE_KEY, JSON.stringify(entries.slice(0, MAX_ENTRIES)));
@@ -65,6 +66,26 @@ export function rememberLastUsedRelease(ref: ContinueRef, stream: StreamOption):
     // O navegador pode bloquear o armazenamento local.
   });
   return writes;
+}
+
+export function rememberLastUsedRelease(ref: ContinueRef, stream: StreamOption): Promise<void> {
+  return saveWhenPlayed(ref, releaseDigest(stream));
+}
+
+/** IDs de itens e hashes locais, sem dados do addon ou do link no estado compartilhado da sala. */
+export function rememberQueuedRelease(itemId: string, digest: string | null) {
+  if (!digest) return;
+  try {
+    const entries: ReleaseEntry[] = [[itemId, digest], ...loadReleases(QUEUED_RELEASE_KEY).filter(([id]) => id !== itemId)];
+    localStorage.setItem(QUEUED_RELEASE_KEY, JSON.stringify(entries.slice(0, MAX_ENTRIES)));
+  } catch {
+    // O navegador pode bloquear o armazenamento local.
+  }
+}
+
+export function rememberPlayedQueuedRelease(ref: ContinueRef, itemId: string): Promise<void> {
+  const selectedDigest = loadReleases(QUEUED_RELEASE_KEY).find(([id]) => id === itemId)?.[1] ?? null;
+  return saveWhenPlayed(ref, Promise.resolve(selectedDigest));
 }
 
 export async function findLastUsedRelease(target: StreamTarget, options: StreamOption[]): Promise<string | null> {

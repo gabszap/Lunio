@@ -32,7 +32,7 @@ const SERIES_META = {
   ],
 };
 
-async function setup(page: Page) {
+async function setup(page: Page, seriesName = SERIES_META.name) {
   await page.addInitScript(
     ([key, manifestUrl, base]) => {
       if (localStorage.getItem(key) !== null) return;
@@ -44,7 +44,7 @@ async function setup(page: Page) {
     const action = new URL(route.request().url()).pathname.split('/').pop();
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     if (action === 'manifest') return json({ name: 'Fonte', isDefault: false, stale: false, rows: [] });
-    if (action === 'meta') return json({ meta: SERIES_META });
+    if (action === 'meta') return json({ meta: { ...SERIES_META, name: seriesName } });
     return json({ score: null, failed: false });
   });
   // As capas do teste não existem
@@ -70,6 +70,79 @@ const seekAndPlay = (page: Page, seconds: number) =>
 const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('lunio_continue') || '[]'));
 
 test.describe('Continuar assistindo', () => {
+  test('o Host adiciona um episódio direto à fila pelo player e continua com o menu ao tocá-lo', async ({ browser }) => {
+    const title = ('Série Dois e a jornada muito longa por todos os mundos conhecidos. '.repeat(5)).slice(0, 290).trimEnd();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    try {
+      await setup(page, title);
+      let releaseConfirmation: (() => void) | undefined;
+      await page.routeWebSocket('**/api/ws', (client) => {
+        const server = client.connectToServer();
+        server.onMessage((message) => {
+          const response = JSON.parse(message.toString());
+          if (response.type === 'playlist:add:result' && response.result.status === 'added') {
+            releaseConfirmation = () => client.send(message);
+          } else {
+            client.send(message);
+          }
+        });
+      });
+      await page.route(`http://127.0.0.1:${ADDON_PORT}/stream/series/**`, (route) => {
+        const episode = decodeURIComponent(route.request().url()).includes('tt2:1:2') ? 2 : 1;
+        return route.fulfill({
+          headers: { 'access-control-allow-origin': '*' },
+          json: { streams: [{ name: 'Teste', title: 'Filme.1080p.H264.mkv', url: `${FIXTURE_URL}?episode=${episode}` }] },
+        });
+      });
+      await playEpisodeOne(page);
+      await page.getByRole('button', { name: 'Episódios', exact: true }).click();
+      const episodes = page.locator('#player-episodes-overlay');
+      const second = episodes.getByRole('button', { name: /Segundo/ });
+      await second.focus();
+      await second.press('Enter');
+      await expect(episodes.getByRole('heading', { name: /S01E02.*Segundo/ })).toBeFocused();
+      await expect(episodes.getByRole('button', { name: 'Tocar agora' })).toBeVisible();
+      await episodes.getByRole('button', { name: 'Adicionar à fila' }).click();
+      await expect.poll(() => Boolean(releaseConfirmation)).toBe(true);
+      await expect(episodes.getByRole('button', { name: 'Adicionando à fila…' })).toBeDisabled();
+      await expect(episodes.getByRole('status')).toHaveCount(0);
+      releaseConfirmation?.();
+      await expect(episodes.getByRole('status')).toHaveText('Episódio adicionado à fila.');
+      await expect(second).toBeFocused();
+      await expect.poll(async () => (await state(page)).src).toContain('episode%3D1');
+
+      await second.click();
+      await expect(episodes.getByRole('button', { name: 'Tocar agora' })).toBeVisible();
+      await episodes.getByRole('button', { name: 'Adicionar à fila' }).click();
+      await expect(episodes.getByRole('alert')).toHaveText('Esse vídeo já está na fila.');
+      await expect(episodes.getByRole('button', { name: 'Tocar agora' })).toBeVisible();
+      await episodes.getByRole('button', { name: 'Voltar aos episódios' }).click();
+      await expect(second).toBeFocused();
+      await episodes.getByRole('button', { name: 'Fechar' }).click();
+
+      await page.getByRole('tab', { name: /Pedidos/ }).click();
+      await expect(page.getByText('Nenhum pedido pendente.')).toBeVisible();
+      await page.getByRole('tab', { name: /Fila/ }).click();
+      const row = page.getByRole('region', { name: 'Fila de vídeos' }).getByRole('listitem');
+      const queuedTitle = row.getByText(`${title} · S01E02`, { exact: true });
+      await expect(queuedTitle).toBeVisible();
+      expect(await queuedTitle.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe('normal');
+      await expect(row.getByText('1', { exact: true })).toHaveCSS('font-size', '16px');
+      await row.getByRole('button', { name: 'Tocar agora' }).click();
+      await expect.poll(async () => (await state(page)).src).toContain('episode%3D2');
+      await page.getByRole('button', { name: 'Episódios', exact: true }).click();
+      await expect(episodes.getByRole('button', { name: /Segundo/ })).toContainText('Tocando');
+      await episodes.getByRole('button', { name: /Segundo/ }).click();
+      await expect(episodes.getByText('Último usado', { exact: true })).toBeVisible();
+      await episodes.getByRole('button', { name: 'Voltar aos episódios' }).click();
+      await episodes.getByRole('button', { name: /Primeiro/ }).click();
+      await episodes.getByRole('button', { name: 'Tocar agora' }).click();
+      await expect.poll(async () => (await state(page)).src).toContain('episode%3D1');
+    } finally {
+      await page.close();
+    }
+  });
+
   test('guarda título, episódio e posição (sem o link), aparece no catálogo e o vídeo reabre onde parou', async ({ browser }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await setup(page);

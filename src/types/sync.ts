@@ -71,12 +71,38 @@ export interface PlaylistItem {
   title: string;
   mimeType?: string;
   fingerprint?: string;
+  catalogEpisode?: QueuedCatalogEpisode;
   addedById: string;
   addedBy: string;
 }
 
+/** Identidade pública do episódio, suficiente para reabrir a série ao tocar o item. */
+export interface QueuedCatalogEpisode {
+  seriesId: string;
+  seriesTitle: string;
+  seriesType: string;
+  episodeId: string;
+  season: number;
+  episode: number;
+}
+
+export function parseQueuedCatalogEpisode(value: unknown): QueuedCatalogEpisode | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { seriesId, seriesTitle, seriesType, episodeId, season, episode } = value as Record<string, unknown>;
+  const present = (text: unknown, max: number): text is string => typeof text === 'string' && text.trim().length > 0 && text.length <= max;
+  const index = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
+  if (!present(seriesId, 200) || !present(seriesTitle, 300) || !present(seriesType, 32) ||
+    !/^[a-z][a-z0-9._-]*$/i.test(seriesType) || !present(episodeId, 200) ||
+    !index(season) || !index(episode)) return;
+  return { seriesId, seriesTitle, seriesType, episodeId, season, episode };
+}
+
 export const PLAYLIST_MAX_ITEMS = 50;
 export const REQUESTS_MAX_ITEMS = 30;
+
+export type PlaylistAddResult =
+  | { status: 'added'; itemId: string }
+  | { status: 'forbidden' | 'invalid-url' | 'full' | 'duplicate' };
 
 /** Chave para saber se dois links da fila são o mesmo vídeo (ignora espaços e o #fragmento). */
 export const playlistUrlKey = (url: string) => url.trim().replace(/#.*$/, '');
@@ -149,6 +175,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isSystem?: boolean;
+  systemEvent?: { type: 'request-rejected'; host: string; title: string };
 }
 
 // Mensagens Cliente -> Servidor
@@ -258,10 +285,12 @@ export type ClientMessage =
     }
   | {
       type: 'playlist:add';
+      requestId?: string;
       url: string;
       title: string;
       mimeType?: string;
       fingerprint?: string;
+      catalogEpisode?: QueuedCatalogEpisode;
     }
   | {
       type: 'playlist:remove';
@@ -370,6 +399,11 @@ export type ServerMessage =
   | {
       type: 'playlist:update';
       playlist: PlaylistItem[];
+    }
+  | {
+      type: 'playlist:add:result';
+      requestId: string;
+      result: PlaylistAddResult;
     }
   | {
       type: 'requests:update';

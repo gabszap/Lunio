@@ -9,7 +9,7 @@ import { t } from '../lib/i18n';
 interface SubtitleModalProps {
   open: boolean;
   onClose: () => void;
-  onAdd: (track: SubtitleTrack) => void;
+  onAdd: (track: SubtitleTrack) => boolean;
 }
 
 export const SubtitleModal: React.FC<SubtitleModalProps> = ({ open, onClose, onAdd }) => {
@@ -43,7 +43,10 @@ export const SubtitleModal: React.FC<SubtitleModalProps> = ({ open, onClose, onA
       src = URL.createObjectURL(file);
     }
 
-    onAdd({ src, label: file.name, language: 'custom', type: trackType, default: true });
+    if (!onAdd({ src, label: file.name, language: 'custom', type: trackType, default: true })) {
+      URL.revokeObjectURL(src);
+      return;
+    }
     logger.info(`[Legenda] Arquivo adicionado: ${file.name}`);
     onClose();
   };
@@ -58,7 +61,7 @@ export const SubtitleModal: React.FC<SubtitleModalProps> = ({ open, onClose, onA
       type,
       default: true,
     };
-    onAdd(track);
+    if (!onAdd(track)) return;
     logger.info(`[Legenda] Adicionada por URL: ${track.label} (${type.toUpperCase()})`);
     reset();
     onClose();

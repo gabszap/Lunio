@@ -164,14 +164,21 @@ let playing: ContinueRef | null = null;
 let lastWritten = { key: '', position: -Infinity };
 
 /** Chamado quando um vídeo do catálogo começa (ou, com `null`, quando o que toca não vem dele). Também deixa o vídeo abrir de onde parou. */
-export function startPlayback(ref: ContinueRef | null) {
+export function startPlayback(ref: ContinueRef | null, { resume = true }: { resume?: boolean } = {}) {
   playing = ref;
   lastWritten = { key: '', position: -Infinity };
-  if (ref) {
+  if (ref && resume) {
     const at = resumePositionFor(ref);
     setPendingStart(at);
   } else {
     setPendingStart(null);
+  }
+}
+
+/** Completa a referência de um episódio cujo catálogo chegou depois do início da reprodução. */
+export function refreshPlaybackReference(ref: ContinueRef) {
+  if (playing && sameTitle(playing, ref) && playing.episode?.videoId === ref.episode?.videoId) {
+    playing = ref;
   }
 }
 

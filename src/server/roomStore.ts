@@ -1,6 +1,6 @@
 import { config } from './config';
 import { redisKeys, waitRedisReady, withRedis } from './media/redis';
-import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS } from '../types/sync';
+import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, parseQueuedCatalogEpisode } from '../types/sync';
 import type { BannedMember, ChatMessage, PlaylistItem, RoomMedia, RoomVisibility } from '../types/sync';
 
 /**
@@ -78,6 +78,7 @@ export function parsePersistedRoom(raw: unknown): PersistedRoom | null {
       title: i.title,
       mimeType: isString(i.mimeType, 100) ? i.mimeType : undefined,
       fingerprint: isString(i.fingerprint, 320) ? i.fingerprint : undefined,
+      catalogEpisode: parseQueuedCatalogEpisode(i.catalogEpisode),
       addedById: i.addedById,
       addedBy: i.addedBy,
     });

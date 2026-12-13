@@ -119,6 +119,55 @@ describe('pedidos (requests) e regra da fila', () => {
     expect(stateOf('REQ1').playlist).toHaveLength(1);
   });
 
+  it('preserva apenas a identidade pública do episódio na fila e ao restaurá-la', () => {
+    const host = connect('REQEP', 'h', 'Host');
+    const guest = connect('REQEP', 'g', 'Gui');
+    const catalogEpisode = {
+      seriesId: 'tt2', seriesTitle: 'Série Dois', seriesType: 'series', episodeId: 'tt2:0:1', season: 0, episode: 1,
+    };
+    send(host, {
+      type: 'playlist:add', url: 'https://exemplo.test/ep1.mkv', title: 'Especial',
+      catalogEpisode: { ...catalogEpisode, token: 'extra' },
+    });
+    send(host, {
+      type: 'playlist:add', url: 'https://exemplo.test/ep2.mkv', title: 'Link',
+      catalogEpisode: { ...catalogEpisode, season: -2 },
+    });
+    const room = stateOf('REQEP');
+    expect(guest.last('playlist:update').playlist[0].catalogEpisode).toEqual(catalogEpisode);
+    expect(room.playlist?.[1].catalogEpisode).toBeUndefined();
+    const parsed = parsePersistedRoom({ ...room, v: 1, savedAt: Date.now(), bans: [] });
+    expect(parsed?.playlist.map((item) => item.catalogEpisode)).toEqual([catalogEpisode, undefined]);
+  });
+
+  it('confirma a inclusão ao remetente e preserva o episódio fracionário e seu título completo', () => {
+    const host = connect('REQACK', 'h', 'Host');
+    const guest = connect('REQACK', 'g', 'Gui');
+    const seriesTitle = 'S'.repeat(300);
+    const catalogEpisode = { seriesId: 'tt2', seriesTitle, seriesType: 'series', episodeId: 'tt2:1:12.5', season: 1, episode: 12.5 };
+    const url = 'https://exemplo.test/especial.mkv';
+    const title = `${seriesTitle} · S01E12.5`;
+    const item = { type: 'playlist:add', requestId: 'add_1', url, title, catalogEpisode };
+
+    send(host, item);
+    const room = stateOf('REQACK');
+    expect(host.last('playlist:add:result')).toEqual({
+      type: 'playlist:add:result', requestId: 'add_1', result: { status: 'added', itemId: room.playlist?.[0].id },
+    });
+    expect(guest.of('playlist:add:result')).toHaveLength(0);
+    expect(guest.last('playlist:update').playlist[0]).toMatchObject({ catalogEpisode, title });
+    const parsed = parsePersistedRoom({ ...room, v: 1, savedAt: Date.now(), bans: [] });
+    expect(parsed?.playlist[0]).toMatchObject({ catalogEpisode, title });
+
+    send(host, { ...item, requestId: 'add_2' });
+    expect(host.last('playlist:add:result').result.status).toBe('duplicate');
+    send(host, { ...item, requestId: 'add_3', url: `https://exemplo.test/${'a'.repeat(4096)}` });
+    expect(host.last('playlist:add:result').result.status).toBe('invalid-url');
+    send(guest, { ...item, requestId: 'add_4' });
+    expect(guest.last('playlist:add:result').result.status).toBe('forbidden');
+    expect(stateOf('REQACK').playlist).toHaveLength(1);
+  });
+
   it('espectador cria pedido com link real só para ele e lk_… para o Host e outros', () => {
     const host = connect('REQ2', 'h', 'Host');
     const guest = connect('REQ2', 'g', 'Gui');
@@ -164,15 +213,28 @@ describe('pedidos (requests) e regra da fila', () => {
     send(guestA, reqMsg(1));
     send(guestA, reqMsg(2));
     const [r1, r2] = stateOf('REQ4').requests!;
+    host.clear();
+    guestA.clear();
+    guestB.clear();
 
     send(guestB, { type: 'request:remove', itemId: r1.id });
     expect(stateOf('REQ4').requests).toHaveLength(2);
 
     send(guestA, { type: 'request:remove', itemId: r1.id });
     expect(stateOf('REQ4').requests?.map((r) => r.id)).toEqual([r2.id]);
+    expect(guestA.of('chat:message')).toHaveLength(0);
 
     send(host, { type: 'request:remove', itemId: r2.id });
     expect(stateOf('REQ4').requests).toHaveLength(0);
+    send(host, { type: 'request:remove', itemId: r2.id });
+    for (const member of [host, guestA, guestB]) {
+      expect(member.of('chat:message')).toHaveLength(1);
+      expect(member.last('chat:message').message).toMatchObject({
+        isSystem: true,
+        text: `Host recusou o pedido: "${r2.title}"`,
+        systemEvent: { type: 'request-rejected', host: 'Host', title: r2.title },
+      });
+    }
   });
 
   it('só o Host aprova pedido para a fila mantendo autor e link opaco', () => {
@@ -238,6 +300,9 @@ describe('pedidos (requests) e regra da fila', () => {
       });
     }
     expect(stateOf('REQ7').playlist).toHaveLength(PLAYLIST_MAX_ITEMS);
+
+    send(host, { type: 'playlist:add', requestId: 'over_limit', url: 'https://cdn.example/extra.mp4', title: 'Extra' });
+    expect(host.last('playlist:add:result')).toMatchObject({ requestId: 'over_limit', result: { status: 'full' } });
 
     send(guest, reqMsg(99));
     const [req] = stateOf('REQ7').requests!;

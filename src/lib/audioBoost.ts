@@ -5,7 +5,7 @@ interface AudioGraph {
   sourceNode: MediaElementAudioSourceNode;
   gainNode: GainNode;
   delayNode: DelayNode;
-  compressorNode: DynamicsCompressorNode;
+  outputGain: GainNode;
 }
 
 const videoGraphMap = new WeakMap<HTMLMediaElement, AudioGraph>();
@@ -14,6 +14,7 @@ export class AudioBoostManager {
   private boostPercent = 100; // 100% = 1.0x, 200% = 2.0x
   private audioDelaySec = 0; // 0.0s to 5.0s
   private currentElement: HTMLMediaElement | null = null;
+  private outputMuted = false;
   private isAvailable = true;
 
   constructor() {
@@ -43,7 +44,22 @@ export class AudioBoostManager {
     return this.audioDelaySec;
   }
 
+  public isAttached(video: HTMLMediaElement | null): boolean {
+    return video !== null && videoGraphMap.has(video);
+  }
+
+  /** Silencia inclusive as amostras que já passaram pelo DelayNode. */
+  public setOutputMuted(muted: boolean) {
+    this.outputMuted = muted;
+    const graph = this.currentElement && videoGraphMap.get(this.currentElement);
+    if (graph) graph.outputGain.gain.value = muted ? 0 : 1;
+  }
+
   public attachToElement(video: HTMLMediaElement | null) {
+    if (this.currentElement && this.currentElement !== video) {
+      const previous = videoGraphMap.get(this.currentElement);
+      if (previous) previous.outputGain.gain.value = 0;
+    }
     if (!video || typeof video.addEventListener !== 'function') {
       this.currentElement = null;
       return;
@@ -72,6 +88,7 @@ export class AudioBoostManager {
         const gainNode = audioContext.createGain();
         const delayNode = audioContext.createDelay(5.0); // max 5 seconds delay buffer
         const compressorNode = audioContext.createDynamicsCompressor();
+        const outputGain = audioContext.createGain();
 
         // Limitador suave perto de 0 dBFS: transparente em 100% e evita clipping no boost até 200%
         compressorNode.threshold.setValueAtTime(-1, audioContext.currentTime);
@@ -80,13 +97,14 @@ export class AudioBoostManager {
         compressorNode.attack.setValueAtTime(0.002, audioContext.currentTime);
         compressorNode.release.setValueAtTime(0.15, audioContext.currentTime);
 
-        // Chain: source -> gainNode -> delayNode -> compressor -> destination
         sourceNode.connect(gainNode);
         gainNode.connect(delayNode);
         delayNode.connect(compressorNode);
-        compressorNode.connect(audioContext.destination);
+        compressorNode.connect(outputGain);
+        outputGain.gain.value = this.outputMuted ? 0 : 1;
+        outputGain.connect(audioContext.destination);
 
-        graph = { audioContext, sourceNode, gainNode, delayNode, compressorNode };
+        graph = { audioContext, sourceNode, gainNode, delayNode, outputGain };
         videoGraphMap.set(video, graph);
         logger.info('[Áudio] Boost e atraso do áudio prontos');
         // Sincronização em tempo real do estado de reprodução para evitar vazamento de áudio com DelayNode
@@ -144,6 +162,7 @@ export class AudioBoostManager {
         }
       }
 
+      graph.outputGain.gain.value = this.outputMuted ? 0 : 1;
       this.applyGain(graph);
       this.applyDelay(graph);
     } catch (err) {
