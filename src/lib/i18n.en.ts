@@ -608,6 +608,7 @@ export const EN: Record<string, string> = {
   "Watch Party": "Watch Party",
   "A fila está cheia.": "The queue is full.",
   "Fila de vídeos": "Video queue",
+  "Na fila": "In queue",
   "Fila": "Queue",
   "Link para adicionar à fila": "Link to add to the queue",
   "Adicionar à fila": "Add to queue",

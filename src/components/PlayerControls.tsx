@@ -107,6 +107,7 @@ interface PlayerControlsProps {
   seriesContext?: CatalogSeriesContext | null;
   onSelectEpisodeStream?: (episode: CatalogEpisode, stream: StreamOption) => void;
   onQueueEpisodeStream?: (episode: CatalogEpisode, stream: StreamOption) => Promise<string | null>;
+  queuedEpisodeIds?: ReadonlySet<string>;
   /** Abre o overlay de episódios diretamente em um episódio alvo (ex.: cartão "Próximo episódio"). */
   externalEpisodesTarget?: CatalogEpisode | null;
   onExternalEpisodesTargetConsumed?: () => void;
@@ -308,6 +309,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   seriesContext,
   onSelectEpisodeStream,
   onQueueEpisodeStream,
+  queuedEpisodeIds,
   externalEpisodesTarget,
   onExternalEpisodesTargetConsumed,
   onNext,
@@ -409,6 +411,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
           toggleRef={episodesToggleRef}
           onSelectEpisodeStream={onSelectEpisodeStream}
           onQueueEpisodeStream={onQueueEpisodeStream}
+          queuedEpisodeIds={queuedEpisodeIds}
           initialTargetEpisode={episodesTarget}
           isViewer={isViewer}
         />

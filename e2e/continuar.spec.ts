@@ -230,6 +230,8 @@ test.describe('Continuar assistindo', () => {
     await second.click();
     await addToQueue.click();
     await expect(episodes.getByRole('status')).toHaveText('Episódio adicionado à fila.');
+    await expect(second.getByText('Na fila', { exact: true })).toBeVisible();
+    await expect(first.getByText('Na fila', { exact: true })).toHaveCount(0);
     await expect.poll(async () => (await state(page)).src).toContain('episode%3D01');
     await episodes.getByRole('button', { name: 'Fechar' }).click();
 
@@ -238,6 +240,8 @@ test.describe('Continuar assistindo', () => {
     await expect.poll(async () => (await state(page)).src).toContain('episode%3D02%26release%3Dmatching');
 
     await openEpisodes.click();
+    await expect(second).toContainText('Tocando');
+    await expect(second.getByText('Na fila', { exact: true })).toHaveCount(0);
     await first.click();
     await play.click();
     await expect(episodes).toHaveCount(0);

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Compass, MonitorUp } from 'lucide-react';
 import { prepareMediaLink } from '../../lib/roomMediaInput';
 import { syncManager } from '../../lib/sync';
@@ -22,6 +22,8 @@ import { RoomSidebar, type RoomSidebarTab } from './RoomSidebar';
 import { MediaPickerModal } from './MediaPickerModal';
 import { useRoomPreviewPublisher } from './useRoomPreviewPublisher';
 import { RoomConfirmation, RoomConfirmationContext, type Confirmation } from './RoomConfirmation';
+
+const BOTTOM_REVEAL_PX = 64;
 
 export interface RoomShellProps {
   onHome: () => void;
@@ -116,18 +118,35 @@ export const RoomShell: React.FC<RoomShellProps> = ({
   const showMediaStage = hasSource || screenLive;
   const hasAlternateSource = hasSource && (screenLive ||
     (screenShare.canWatch && screenShare.screen?.live && !screenShare.isBroadcaster));
+  const fullscreenDockRef = useRef<HTMLDivElement>(null);
+  const [pointerNearBottom, setPointerNearBottom] = useState(false);
+  const [dockTouched, setDockTouched] = useState(false);
   const { controlsVisible: dockVisible, resetControlsTimer: resetDockTimer } = useControlsVisibility(false);
   const { controlsVisible: liveVisible, resetControlsTimer: resetLiveTimer } = useControlsVisibility(!screenLive);
-  useEffect(() => {
-    resetDockTimer();
-  }, [resetDockTimer]);
   useEffect(() => {
     if (screenLive) resetLiveTimer();
   }, [screenLive, resetLiveTimer]);
 
-  const revealControls = ({ target }: React.SyntheticEvent<HTMLDivElement>) => {
+  useEffect(() => {
+    const trackPointer = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      const bottomEdge = window.innerHeight - BOTTOM_REVEAL_PX;
+      const fullscreenDockTop = fullscreenDockRef.current?.getBoundingClientRect().top ?? bottomEdge;
+      setPointerNearBottom(event.clientY >= Math.min(bottomEdge, fullscreenDockTop));
+    };
+    const clearPointer = () => setPointerNearBottom(false);
+    window.addEventListener('pointermove', trackPointer, { passive: true });
+    window.addEventListener('blur', clearPointer);
+    document.documentElement.addEventListener('pointerleave', clearPointer);
+    return () => {
+      window.removeEventListener('pointermove', trackPointer);
+      window.removeEventListener('blur', clearPointer);
+      document.documentElement.removeEventListener('pointerleave', clearPointer);
+    };
+  }, []);
+
+  const revealLiveControls = ({ target }: React.SyntheticEvent<HTMLDivElement>) => {
     if (!(target instanceof Element)) return;
-    if (!target.closest('.lu-live-stage-bar')) resetDockTimer();
     if (screenLive && !target.closest('#room-dock')) resetLiveTimer();
   };
 
@@ -243,16 +262,22 @@ export const RoomShell: React.FC<RoomShellProps> = ({
           {/* Coluna esquerda: Palco (Telas 2/4 ou Tela 3 16:9) + MemberStrip (Tela 3) + RoomDock */}
           <div
             className="flex-1 min-w-0 min-h-0 flex flex-col gap-2.5"
-            onPointerMove={revealControls}
-            onPointerDown={revealControls}
-            onFocus={revealControls}
+            onPointerMove={revealLiveControls}
+            onPointerDown={(event) => {
+              revealLiveControls(event);
+              if (event.pointerType === 'touch') {
+                setDockTouched(true);
+                resetDockTimer();
+              }
+            }}
+            onFocus={revealLiveControls}
           >
-            <RoomControlsVisibility.Provider value={{ dock: dockVisible, live: liveVisible }}>
+            <RoomControlsVisibility.Provider value={{ dock: pointerNearBottom || (dockTouched && dockVisible), live: liveVisible }}>
               <div className="room-stage-container flex-1 min-h-0 relative z-0 flex items-center justify-center">
                 {renderPlayer({
                   roomState,
                   onSelectMember: handleSelectMember,
-                  fullscreenDock: <RoomDock {...dockProps} isFullscreen />,
+                  fullscreenDock: <RoomDock {...dockProps} isFullscreen areaRef={fullscreenDockRef} />,
                   fullscreenSidebar: <RoomSidebar {...sidebarProps} isFullscreen />,
                   openMediaPicker,
                 })}

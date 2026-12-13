@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { FIXTURE_URL, SUBTITLES_URL, createEmptyRoom, createRoom, joinRoom, newUser, state, togglePlay, waitReady } from './helpers';
+import { FIXTURE_URL, SUBTITLES_URL, createEmptyRoom, createRoom, joinRoom, newUser, revealRoomDock, state, togglePlay, waitReady } from './helpers';
 
 /** Registra os pedidos de legenda e faz o `track` indicado falhar (como um PGS ou uma extração impossível). */
 async function failTracks(page: Page, failing: number[]) {
@@ -208,7 +208,7 @@ test('SRT que termina de ler após uma nova geração da mesma URL fica fora do 
     });
     await expect(guest.page.locator('html')).toHaveAttribute('data-subtitle-reading', 'true');
 
-    await host.page.mouse.move(410, 330);
+    await revealRoomDock(host.page);
     await host.page.locator('#btn-dock-choose-media').click({ timeout: 10_000 });
     await host.page.getByRole('tab', { name: 'Link de stream' }).click();
     await host.page.getByRole('textbox', { name: 'URL do stream' }).fill(FIXTURE_URL);

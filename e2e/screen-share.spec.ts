@@ -1,5 +1,5 @@
 import { test, expect, type BrowserContext, type BrowserContextOptions, type Page } from '@playwright/test';
-import { confirmRoomAction, createEmptyRoom, createRoom, joinRoom, newUser, openParticipants, state, submitName, testClientHeaders, togglePlay, video, waitReady } from './helpers';
+import { confirmRoomAction, createEmptyRoom, createRoom, joinRoom, newUser, openParticipants, revealRoomDock, state, submitName, testClientHeaders, togglePlay, video, waitReady } from './helpers';
 
 /**
  * Transmissão de tela, de ponta a ponta com o motor FALSO: servidor, WebSocket, token, chaves, interface e ciclo de
@@ -148,7 +148,7 @@ async function reveal(p: Page) {
 }
 
 async function startSharing(host: Page, quality = /720p 60 fps/) {
-  await reveal(host);
+  await revealRoomDock(host);
   await shareBtn(host).click();
   await host.getByRole('menuitemradio', { name: quality }).click();
   await host.getByRole('button', { name: 'Transmitir', exact: true }).click();
@@ -416,7 +416,7 @@ test.describe('transmissão de tela (motor falso)', () => {
     await createRoom(host.page, 'Ana');
     await waitReady(host.page);
     const base = await idle(host.page);
-    await reveal(host.page);
+    await revealRoomDock(host.page);
     await shareBtn(host.page).click();
     await host.page.getByRole('button', { name: 'Transmitir', exact: true }).click();
     await expect.poll(async () => (await log(host.page)).pub.map((e) => e.type)).toContain('start');
@@ -424,13 +424,13 @@ test.describe('transmissão de tela (motor falso)', () => {
     expect(await live(host.page)).toBe(base);
     await expect(stopBtn(host.page)).toHaveCount(0);
     await expect(host.page.getByRole('alert')).toHaveCount(0);
-    await reveal(host.page);
+    await revealRoomDock(host.page);
     await shareBtn(host.page).click();
     await expect(host.page.getByText('Você cancelou a seleção da tela.')).toBeVisible();
     await host.context.close();
   });
 
-  test('recolhe e revela as duas barras do Host com deslocamento vertical', async ({ browser }) => {
+  test('recolhe e revela as barras do Host independentemente com deslocamento vertical', async ({ browser }) => {
     const host = await user(browser);
     await createRoom(host.page, 'Ana');
     await waitReady(host.page);
@@ -438,18 +438,20 @@ test.describe('transmissão de tela (motor falso)', () => {
     const liveBar = stopBtn(host.page).locator('..');
     const dock = host.page.locator('#room-dock');
     await reveal(host.page);
+    await expect(liveBar).toHaveCSS('opacity', '1');
+    await expect(dock).toHaveCSS('opacity', '0');
     for (const bar of [liveBar, dock]) {
       await expect(bar).toHaveCSS('opacity', '0');
       await expect(bar).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 24)');
     }
+    await revealRoomDock(host.page);
+    await expect(dock).toHaveCSS('opacity', '1');
+    await expect(dock).toHaveCSS('transform', 'none');
+    await expect(liveBar).toHaveCSS('opacity', '0');
     await reveal(host.page);
-    for (const bar of [liveBar, dock]) {
-      await expect(bar).toHaveCSS('opacity', '1');
-      await expect(bar).toHaveCSS('transform', 'none');
-    }
-    await stopBtn(host.page).hover();
-    await expect(dock).toHaveCSS('opacity', '0');
     await expect(liveBar).toHaveCSS('opacity', '1');
+    await expect(liveBar).toHaveCSS('transform', 'none');
+    await expect(dock).toHaveCSS('opacity', '0');
   });
 
   test('o Host remove o vídeo atual sem fechar a sala, a fila ou a live', async ({ browser }) => {
@@ -464,16 +466,16 @@ test.describe('transmissão de tela (motor falso)', () => {
     await expect(guest.page.getByRole('button', { name: 'Remover vídeo da sala' })).toHaveCount(0);
     await startSharing(host.page);
     await watch(guest.page);
-    await reveal(guest.page);
+    await revealRoomDock(guest.page);
     await guest.page.getByRole('button', { name: 'Parar de assistir' }).click();
     await expect(canvas(guest.page)).toBeHidden();
-    await reveal(host.page);
+    await revealRoomDock(host.page);
     await host.page.getByRole('button', { name: 'Remover vídeo da sala' }).click();
     const dialog = host.page.getByRole('alertdialog', { name: 'Remover o vídeo atual da sala?' });
     await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused();
     await dialog.getByRole('button', { name: 'Cancelar' }).click();
     await expect(host.page.locator('#video-player-root')).toBeVisible();
-    await reveal(host.page);
+    await revealRoomDock(host.page);
     await host.page.getByRole('button', { name: 'Remover vídeo da sala' }).click();
     await confirmRoomAction(host.page, 'Remover vídeo da sala');
     await expect(host.page.locator('#video-player-root')).toHaveCount(0);
@@ -499,7 +501,7 @@ test.describe('transmissão de tela (motor falso)', () => {
     await expect(dock).toBeVisible();
     const fullscreenElement = await host.page.evaluateHandle(() => document.fullscreenElement);
 
-    await reveal(host.page);
+    await revealRoomDock(host.page);
     await dock.getByRole('button', { name: 'Remover vídeo da sala' }).click();
     await expect(host.page.locator(':fullscreen [role="alertdialog"]')).toBeVisible();
     await confirmRoomAction(host.page, 'Remover vídeo da sala');
@@ -524,10 +526,11 @@ test.describe('transmissão de tela (motor falso)', () => {
     await reveal(guest.page);
     await guest.page.getByRole('button', { name: 'Tela cheia (F)', exact: true }).click();
     const dock = guest.page.locator(':fullscreen #room-dock');
-    await reveal(guest.page);
+    await revealRoomDock(guest.page);
+    await expect(dock).toHaveAttribute('data-live-controls-hidden', 'false');
     await dock.getByRole('button', { name: 'Focar vídeo da sala' }).click();
     await expect(video(guest.page)).toBeVisible();
-    await reveal(guest.page);
+    await revealRoomDock(guest.page);
     await dock.getByRole('button', { name: 'Focar transmissão' }).click();
     await expect(canvas(guest.page)).toBeVisible();
   });
@@ -554,7 +557,7 @@ test.describe('transmissão de tela (motor falso)', () => {
     await host.page.getByLabel('Link para adicionar à fila').fill('http://127.0.0.1:3101/legendas.mkv');
     await host.page.getByRole('button', { name: 'Adicionar à fila' }).click();
     await expect(host.page.getByText('por Ana')).toBeVisible();
-    await reveal(host.page);
+    await revealRoomDock(host.page);
     await host.page.getByRole('button', { name: 'Remover vídeo da sala' }).click();
     await confirmRoomAction(host.page, 'Remover vídeo da sala');
     await expect.poll(() => Boolean(sendClear)).toBe(true);

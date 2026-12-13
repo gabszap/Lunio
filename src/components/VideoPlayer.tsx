@@ -327,8 +327,18 @@ const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof
   }, [liveFocused, handleMenuOpenChange]);
 
   // Fila da sala: o botão "próximo" só fica ativo com itens na fila
-  const [queueSize, setQueueSize] = useState(() => syncManager.getPlaylist().length);
-  useEffect(() => syncManager.subscribeState(() => setQueueSize(syncManager.getPlaylist().length)), []);
+  const playlist = roomState?.playlist;
+  const queueSize = playlist?.length ?? 0;
+  const { seriesId, seriesType } = seriesContext ?? {};
+  const queuedEpisodeIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const { catalogEpisode } of playlist ?? []) {
+      if (catalogEpisode && catalogEpisode.seriesId === seriesId && catalogEpisode.seriesType === seriesType) {
+        ids.add(catalogEpisode.episodeId);
+      }
+    }
+    return ids;
+  }, [playlist, seriesId, seriesType]);
   const playNextInQueue = () => {
     const next = syncManager.getPlaylist()[0];
     if (next && syncManager.isRoomHost()) onPlayPlaylistItem?.(next);
@@ -888,6 +898,7 @@ const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof
                   seriesContext={seriesContext}
                   onSelectEpisodeStream={onSelectEpisodeStream}
                   onQueueEpisodeStream={onQueueEpisodeStream}
+                  queuedEpisodeIds={queuedEpisodeIds}
                   externalEpisodesTarget={nextEpisodeTarget}
                   onExternalEpisodesTargetConsumed={() => setNextEpisodeTarget(null)}
                   onNext={syncStatus.isConnected && syncStatus.isHost ? playNextInQueue : undefined}

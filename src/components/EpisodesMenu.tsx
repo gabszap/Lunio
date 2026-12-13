@@ -21,6 +21,7 @@ interface EpisodesOverlayProps {
   toggleRef?: React.RefObject<HTMLElement | null>;
   onSelectEpisodeStream: (episode: CatalogEpisode, stream: StreamOption) => void;
   onQueueEpisodeStream?: (episode: CatalogEpisode, stream: StreamOption) => Promise<string | null>;
+  queuedEpisodeIds?: ReadonlySet<string>;
   /** Quando definido ao abrir, já pula direto para as fontes deste episódio (ex.: cartão "Próximo episódio"). */
   initialTargetEpisode?: CatalogEpisode | null;
   isViewer?: boolean;
@@ -134,6 +135,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
   toggleRef,
   onSelectEpisodeStream,
   onQueueEpisodeStream,
+  queuedEpisodeIds,
   initialTargetEpisode = null,
   isViewer = false,
 }) => {
@@ -517,7 +519,12 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                       </span>
 
                       <span className="flex items-center gap-1.5 text-[11px] text-lu-muted truncate">
-                        <span>{episodeTag(ep.season, ep.episode)}</span>
+                        <span className="shrink-0">{episodeTag(ep.season, ep.episode)}</span>
+                        {queuedEpisodeIds?.has(ep.id) && (
+                          <Badge className="shrink-0 border-lu-accent/30 bg-lu-tint text-lu-accent text-[10px] px-1.5 py-0">
+                            {t('Na fila')}
+                          </Badge>
+                        )}
                         {ep.released && (
                           <>
                             <span aria-hidden="true">·</span>

@@ -16,6 +16,7 @@ export interface RoomDockProps {
   roomCode: string;
   /** Em tela cheia a barra fica dentro do palco. */
   isFullscreen?: boolean;
+  areaRef?: React.Ref<HTMLDivElement>;
   onOpenMediaPicker: () => void;
   canRemoveVideo: boolean;
   onOpenRoomLobby: () => void;
@@ -34,6 +35,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   environment,
   roomCode,
   isFullscreen = false,
+  areaRef,
   onOpenMediaPicker,
   canRemoveVideo,
   onOpenRoomLobby,
@@ -45,7 +47,6 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   const [shareOpen, setShareOpen] = useState(false);
   const [shareAt, setShareAt] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [hovered, setHovered] = useState(false);
   const { dock: controlsVisible } = useContext(RoomControlsVisibility);
   const confirm = useContext(RoomConfirmationContext);
   const screenShare = useScreenShare();
@@ -80,11 +81,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   const pill = (
     <div
       id="room-dock"
-      data-live-controls-hidden={!controlsVisible && !hovered && !anyMenuOpen}
-      onPointerEnter={(event) => {
-        if (event.pointerType !== 'touch') setHovered(true);
-      }}
-      onPointerLeave={() => setHovered(false)}
+      data-live-controls-hidden={!controlsVisible && !anyMenuOpen}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       className={cx(
@@ -244,7 +241,7 @@ export const RoomDock: React.FC<RoomDockProps> = ({
   );
 
   return (
-    <div className={cx(
+    <div ref={areaRef} className={cx(
       'flex items-center justify-center z-40',
       isFullscreen ? 'fixed inset-x-0 px-2 pb-3 pointer-events-none' : 'flex-none relative',
       isFullscreen && (screenShare.hasRoomMedia && !screenShare.liveFocused ? 'bottom-28 sm:bottom-20' : 'bottom-0')

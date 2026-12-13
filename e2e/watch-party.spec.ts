@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { SUBTITLES_URL, confirmRoomAction, createRoom, joinRoom, newUser, openParticipants, state, submitName, togglePlay, trackHls, video, waitReady } from './helpers';
+import { SUBTITLES_URL, confirmRoomAction, createRoom, joinRoom, newUser, openParticipants, revealRoomDock, state, submitName, togglePlay, trackHls, video, waitReady } from './helpers';
 
 const pickPortugueseAudio = async (page: import('@playwright/test').Page) => {
   await page.getByRole('button', { name: 'Faixas de áudio' }).click();
@@ -7,18 +7,22 @@ const pickPortugueseAudio = async (page: import('@playwright/test').Page) => {
 };
 
 test.describe('Watch Party', () => {
-  test('a barra da sala recolhe por inatividade sem uma transmissão ativa', async ({ browser }) => {
+  test('a barra da sala aparece na borda inferior sem depender de uma transmissão', async ({ browser }) => {
     const host = await newUser(browser);
     try {
       await createRoom(host.page, 'Ana');
       await waitReady(host.page);
       const dock = host.page.locator('#room-dock');
-      await host.page.mouse.move(500, 300);
+      await host.page.mouse.move(500, 300, { steps: 4 });
+      await expect(dock).toHaveAttribute('data-live-controls-hidden', 'true');
       await expect(dock).toHaveCSS('opacity', '0');
       await expect(dock).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 24)');
-      await host.page.mouse.move(520, 320);
+      await revealRoomDock(host.page);
       await expect(dock).toHaveCSS('opacity', '1');
       await expect(dock).toHaveCSS('transform', 'none');
+      await host.page.mouse.move(520, 320);
+      await expect(dock).toHaveCSS('opacity', '0');
+      await revealRoomDock(host.page);
       await host.page.locator('#btn-dock-share').click();
       await expect(host.page.getByRole('menuitem', { name: 'Link da sala' })).toBeVisible();
       await host.page.mouse.move(500, 300);
@@ -333,7 +337,7 @@ test.describe('Watch Party', () => {
 
     // Console de logs fora da página fixa, abrindo em modal pela dock
     await expect(host.page.locator('#player-console-container')).toHaveCount(0);
-    await host.page.locator('.room-stage-container').hover({ position: { x: 24, y: 24 } });
+    await revealRoomDock(host.page);
     await expect(host.page.locator('#room-dock')).toHaveAttribute('data-live-controls-hidden', 'false');
     await host.page.locator('#btn-dock-logs').click();
     await expect(host.page.locator('#player-console-container')).toBeVisible();
