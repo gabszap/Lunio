@@ -113,11 +113,9 @@ describe('voto para pular abertura/encerramento', () => {
     vote(b);
     expect(host.last('skip:votes').skip).toMatchObject({ votes: 2, needed: 3 });
     // c sai (não votou): ficam 4, precisa de 3 e há 2; d sai: ficam 3, precisa de 2 e há 2 votos -> passa
-    rm.handleLeave(asWs(c));
-    vi.advanceTimersByTime(4500);
+    send(c, { type: 'room:leave' });
     expect(host.of('skip:passed')).toHaveLength(0);
-    rm.handleLeave(asWs(d));
-    vi.advanceTimersByTime(4500);
+    send(d, { type: 'room:leave' });
     expect(host.last('skip:passed')).toMatchObject({ start: 10, target: 90 });
   });
 
