@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SCREEN_QUALITY, screenQuality, type RoomScreen, type ScreenQuality, type ScreenQualityId } from '../../types/screen';
+import { ROOM_RECONNECT_GRACE_MS } from '../../types/sync';
 import { discordManager } from '../../lib/discord';
 import { syncManager } from '../../lib/sync';
 import { screenApi } from '../../lib/screen/api';
@@ -254,11 +255,16 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setEndedNotice(false);
   }, []);
 
-  // O Host sem conexão com a sala deixa de transmitir (o servidor também encerra); quem assiste só sai ao deixar a sala,
-  // porque a imagem vem do relay e uma queda curta do WebSocket não precisa interrompê-la
+  // O relay pode continuar enquanto o WebSocket volta. Uma captura já no ar tem o mesmo prazo de retorno da sala.
   useEffect(() => {
-    if (!connected) teardownHost();
-  }, [connected, teardownHost]);
+    if (!inRoom || !isHost || (!connected && hostStatus !== 'live')) {
+      teardownHost();
+      return;
+    }
+    if (connected) return;
+    const timer = setTimeout(teardownHost, ROOM_RECONNECT_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [connected, inRoom, isHost, hostStatus, teardownHost]);
   useEffect(() => {
     if (!inRoom) teardownViewer();
   }, [inRoom, teardownViewer]);

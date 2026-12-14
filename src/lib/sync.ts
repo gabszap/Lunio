@@ -51,6 +51,7 @@ class SyncManager implements ScreenSignals {
   private ws: WebSocket | null = null;
   /** Chaves da transmissão de tela recebidas da sala, em ordem de época. Só na memória; somem com a transmissão. */
   private screenKeys: ScreenKeyMaterial[] = [];
+  private screenCapture: { id: string; roomId: string; active: boolean } | null = null;
   private screenListeners = new Set<(screen: RoomScreen | null) => void>();
   private screenKeyListeners = new Set<(key: ScreenKeyMaterial) => void>();
   private screenRotateListeners = new Set<() => void>();
@@ -100,6 +101,18 @@ class SyncManager implements ScreenSignals {
 
   constructor() {
     this.user = this.resolveLocalUser();
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden || !this.currentRoomId) return;
+        // No celular o temporizador de reconexão pode ficar suspenso junto com a guia.
+        if (this.reconnectTimer) {
+          this.connect(this.currentRoomId);
+        } else if (this.heartbeatInterval) {
+          this.sendHeartbeat();
+        }
+      });
+    }
   }
 
   /**
@@ -317,17 +330,7 @@ class SyncManager implements ScreenSignals {
         this.clock.reset();
         this.pendingBeats.clear();
 
-        // Entra na sala
-        const pendingSettings = this.pendingInitialSettings;
-        this.pendingInitialSettings = undefined;
-        this.send({
-          type: 'room:join',
-          roomId: this.currentRoomId,
-          password: this.currentRoomPassword,
-          accessToken: getSavedRoomToken(this.currentRoomId),
-          ...(pendingSettings ? { initialSettings: pendingSettings } : {}),
-          user: this.user,
-        });
+        this.sendRoomJoin(this.currentRoomId);
 
         // Envia quaisquer mensagens pendentes na fila (ex: emitMedia antes da conexão abrir)
         while (this.messageQueue.length > 0) {
@@ -468,22 +471,30 @@ class SyncManager implements ScreenSignals {
     else if (switching) this.pendingInitialSettings = undefined;
 
     if (this.isConnected && this.ws?.readyState === WebSocket.OPEN) {
-      const pendingSettings = this.pendingInitialSettings;
-      this.pendingInitialSettings = undefined;
-      this.send({
-        type: 'room:join',
-        roomId,
-        password: this.currentRoomPassword,
-        accessToken: getSavedRoomToken(roomId),
-        ...(pendingSettings ? { initialSettings: pendingSettings } : {}),
-        user: this.user,
-      });
+      this.sendRoomJoin(roomId);
     } else {
       this.connect(roomId, this.currentRoomPassword, this.pendingInitialSettings);
     }
   }
 
+  private sendRoomJoin(roomId: string) {
+    const pendingSettings = this.pendingInitialSettings;
+    this.pendingInitialSettings = undefined;
+    if (this.screenCapture && this.screenCapture.roomId !== roomId) this.screenCapture = null;
+    const resumeScreenCaptureId = this.screenCapture?.active ? this.screenCapture.id : undefined;
+    this.send({
+      type: 'room:join',
+      roomId,
+      password: this.currentRoomPassword,
+      accessToken: getSavedRoomToken(roomId),
+      ...(pendingSettings ? { initialSettings: pendingSettings } : {}),
+      ...(resumeScreenCaptureId ? { resumeScreenCaptureId } : {}),
+      user: this.user,
+    });
+  }
+
   public leaveRoom() {
+    this.screenCapture = null;
     const prevRoomId = this.currentRoomId || this.roomState?.roomId;
     if (this.isConnected) {
       this.send({ type: 'room:leave' });
@@ -793,6 +804,9 @@ class SyncManager implements ScreenSignals {
 
       case 'error': {
         const errCode = (msg as any).code;
+        if (typeof errCode === 'string' && errCode.startsWith('screen_') && !this.screenCapture?.active) {
+          this.screenCapture = null;
+        }
         logger.warn(`[Sala] Servidor: ${msg.message}`);
         if (errCode === 'kicked' || errCode === 'banned') {
           this.leaveRoom();
@@ -1135,14 +1149,18 @@ class SyncManager implements ScreenSignals {
   }
 
   public emitScreenStart(quality: ScreenQualityId) {
-    this.send({ type: 'screen:start', quality });
+    const captureId = crypto.randomUUID();
+    this.screenCapture = { id: captureId, roomId: this.currentRoomId, active: false };
+    this.send({ type: 'screen:start', quality, captureId });
   }
 
   public emitScreenLive() {
+    if (this.screenCapture) this.screenCapture.active = true;
     this.send({ type: 'screen:live' });
   }
 
   public emitScreenStop() {
+    this.screenCapture = null;
     this.send({ type: 'screen:stop' });
   }
 
@@ -1181,6 +1199,9 @@ class SyncManager implements ScreenSignals {
 
   /** A transmissão mudou (ou acabou): chaves de uma transmissão que não existe mais não servem para nada. */
   private afterScreenChange(prev: RoomScreen | null, next: RoomScreen | null) {
+    if (next?.hostId !== this.user.id || (prev && prev.sessionId !== next.sessionId)) {
+      this.screenCapture = null;
+    }
     if (!next || (prev && prev.sessionId !== next.sessionId)) {
       this.screenKeys = [];
       if (this.screenViewers.length) this.setScreenViewers([]);

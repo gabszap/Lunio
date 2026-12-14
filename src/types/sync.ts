@@ -1,6 +1,9 @@
 import { Chapter, SubtitleTrack, AudioTrackOption } from './media';
 import type { RoomScreen, ScreenQualityId } from './screen';
 
+/** Prazo de retorno de um membro após cair o WebSocket. */
+export const ROOM_RECONNECT_GRACE_MS = 30_000;
+
 export type MemberPlaybackState = 'waiting' | 'loading' | 'ready' | 'playing' | 'paused' | 'stalled';
 
 export type RoomVisibility = 'public' | 'private';
@@ -159,6 +162,8 @@ export type ClientMessage =
       password?: string;
       /** Token assinado da sala emitido anteriormente (prova reconexão legítima em salas privadas/trancadas). */
       accessToken?: string;
+      /** Identificador efêmero de uma captura ativa nesta página. */
+      resumeScreenCaptureId?: string;
       /** Configurações iniciais aplicadas atomicamente apenas quando a sala ainda não existe. */
       initialSettings?: RoomInitialSettings;
       user: {
@@ -317,6 +322,7 @@ export type ClientMessage =
       /** O Host começa a transmitir a tela com a qualidade escolhida. */
       type: 'screen:start';
       quality: ScreenQualityId;
+      captureId: string;
     }
   | {
       /** O Host já está publicando no relay: os espectadores podem assistir. */

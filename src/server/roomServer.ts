@@ -7,7 +7,7 @@ import { issueRoomToken, verifyToken } from './access';
 import { config } from './config';
 import { isOriginAllowed } from './cors';
 import { checkRate, clientIp } from './limits';
-import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, playlistUrlKey } from '../types/sync';
+import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, ROOM_RECONNECT_GRACE_MS, playlistUrlKey } from '../types/sync';
 import { warmUpMedia } from './media/resolver';
 import { pruneRoomUploads, uploadIdFromUrl } from './media/uploads';
 import { uploadIndex } from './media/uploadIndex';
@@ -101,6 +101,7 @@ interface RoomInternal {
   clients: Map<WebSocket, ClientSession>;
   chatHistory: ChatMessage[];
   cleanupTimer?: NodeJS.Timeout;
+  emptySince?: number;
   pendingLeaves: Map<string, { timer: NodeJS.Timeout; session: ClientSession }>;
   announcedJoins: Set<string>;
   bannedMembers: Map<string, BannedMember>;
@@ -118,9 +119,11 @@ interface RoomInternal {
    */
   screen?: {
     info: RoomScreen;
+    captureId: string;
     key?: { epoch: number; key: string };
     usageBytes: number;
     rotateTimer?: NodeJS.Timeout;
+    rotatePending?: boolean;
     /** Quem está assistindo (id sem o sufixo de aba -> apelido). Só o Host da transmissão fica sabendo. */
     viewers: Map<string, string>;
   };
@@ -144,6 +147,9 @@ export const baseUserId = (id: string) => id.replace(/_tab\d{4}$/, '');
 
 /** Quanto tempo uma sala sem ninguém continua existindo (dá tempo de recarregar a página e voltar). */
 const EMPTY_ROOM_TTL_MS = 30 * 1000;
+// O join de um reload pode chegar antes do evento close do socket anterior.
+const SCREEN_RELOAD_CLOSE_WAIT_MS = 1_000;
+const SCREEN_CAPTURE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 /** O atraso de um membro só reenvia a lista de membros quando muda tanto assim, e no máximo com este intervalo. */
 const BEHIND_CHANGE_MS = 1000;
 const BEHIND_BROADCAST_GAP_MS = 2000;
@@ -437,6 +443,7 @@ export class RoomManager {
     screen.rotateTimer = setTimeout(() => {
       screen.rotateTimer = undefined;
       if (room.screen !== screen) return;
+      screen.rotatePending = true;
       for (const [ws, s] of room.clients) {
         if (s.userId === screen.info.hostId) this.send(ws, { type: 'screen:rotate_key' });
       }
@@ -729,6 +736,15 @@ export class RoomManager {
     return isExistingHost || isAlreadyMember;
   }
 
+  private returningScreenPublisherId(room: RoomInternal, userId: string, accessToken?: string): string | undefined {
+    if (!room.screen) return undefined;
+    const token = verifyToken(accessToken);
+    if (token?.k === 'room' && token.r === room.roomId && token.u === room.screen.info.hostId &&
+        (token.u === userId || baseUserId(token.u) === userId)) {
+      return token.u;
+    }
+  }
+
   private sanitizeInitialSettings(initialSettings?: RoomInitialSettings): {
     name?: string;
     visibility: RoomVisibility;
@@ -760,9 +776,17 @@ export class RoomManager {
     user: { id: string; username: string; avatarUrl?: string; platform?: 'discord' | 'web' },
     password?: string,
     accessToken?: string,
-    initialSettings?: RoomInitialSettings
+    initialSettings?: RoomInitialSettings,
+    resumeScreenCaptureId?: string,
   ): void | Promise<void> {
-    return this.runJoin(ws, roomId, user, password, accessToken, initialSettings, false);
+    if (this.socketQueues.has(ws)) {
+      return this.enqueueSocketOp(ws, async () => {
+        if (ws.readyState === WebSocket.OPEN) {
+          await this.runJoin(ws, roomId, user, password, accessToken, initialSettings, resumeScreenCaptureId, true);
+        }
+      });
+    }
+    return this.runJoin(ws, roomId, user, password, accessToken, initialSettings, resumeScreenCaptureId, false);
   }
 
   private runJoin(
@@ -772,7 +796,9 @@ export class RoomManager {
     password: string | undefined,
     accessToken: string | undefined,
     initialSettings: RoomInitialSettings | undefined,
-    alreadyQueued: boolean
+    resumeScreenCaptureId: string | undefined,
+    alreadyQueued: boolean,
+    waitedForPublisherClose = false,
   ): void | Promise<void> {
     // Se há uma criação com senha em andamento para esta sala, aguarda concluir para evitar corrida durante o scrypt
     if (this.pendingCreations.has(roomId)) {
@@ -781,7 +807,7 @@ export class RoomManager {
           await this.pendingCreations.get(roomId)!.catch(() => {});
         }
         if (ws.readyState !== WebSocket.OPEN) return;
-        await this.runJoin(ws, roomId, user, password, accessToken, initialSettings, true);
+        await this.runJoin(ws, roomId, user, password, accessToken, initialSettings, resumeScreenCaptureId, true, waitedForPublisherClose);
       };
       return alreadyQueued ? waitAndRetry() : this.enqueueSocketOp(ws, waitAndRetry);
     }
@@ -803,6 +829,22 @@ export class RoomManager {
     }
 
     if (existing) {
+      if (!prevSession && !waitedForPublisherClose && resumeScreenCaptureId === undefined) {
+        const publisherId = this.returningScreenPublisherId(existing, user.id, accessToken);
+        const previousSocket = publisherId && [...existing.clients].find(
+          ([socket, session]) => socket.readyState === WebSocket.OPEN && session.userId === publisherId,
+        )?.[0];
+        if (previousSocket) {
+          const retryAfterClose = async () => {
+            await this.waitForPublisherClose(previousSocket, ws);
+            if (ws.readyState === WebSocket.OPEN) {
+              await this.runJoin(ws, roomId, user, password, accessToken, initialSettings, resumeScreenCaptureId, true, true);
+            }
+          };
+          return alreadyQueued ? retryAfterClose() : this.enqueueSocketOp(ws, retryAfterClose);
+        }
+      }
+
       // Sala existente: ignora initialSettings por completo.
       // 2. Token assinado válido libera reconexão mesmo em sala trancada ou com senha
       const hasAccessGate = existing.locked || (existing.visibility === 'private' && Boolean(existing.passwordHash));
@@ -856,13 +898,13 @@ export class RoomManager {
               this.send(ws, { type: 'error', message: 'Senha incorreta.', code: 'wrong_password' });
               return;
             }
-            this.completeJoin(ws, roomId, user);
+            this.completeJoin(ws, roomId, user, undefined, { accessToken, resumeScreenCaptureId });
           };
           return alreadyQueued ? verifyAndJoin() : this.enqueueSocketOp(ws, verifyAndJoin);
         }
       }
 
-      this.completeJoin(ws, roomId, user);
+      this.completeJoin(ws, roomId, user, undefined, { accessToken, resumeScreenCaptureId });
       return;
     }
 
@@ -881,7 +923,7 @@ export class RoomManager {
             this.completeJoin(ws, roomId, user, { name, visibility, passwordHash: hashed });
             return;
           }
-          await this.runJoin(ws, roomId, user, password, accessToken, undefined, true);
+          await this.runJoin(ws, roomId, user, password, accessToken, undefined, resumeScreenCaptureId, true);
         } finally {
           if (this.pendingCreations.get(roomId) === creationPromise) {
             this.pendingCreations.delete(roomId);
@@ -896,11 +938,27 @@ export class RoomManager {
     this.completeJoin(ws, roomId, user, { name, visibility });
   }
 
+  private waitForPublisherClose(publisher: WebSocket, incoming: WebSocket): Promise<void> {
+    if (publisher.readyState !== WebSocket.OPEN || incoming.readyState !== WebSocket.OPEN) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        publisher.off('close', finish);
+        incoming.off('close', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, SCREEN_RELOAD_CLOSE_WAIT_MS);
+      publisher.once('close', finish);
+      incoming.once('close', finish);
+    });
+  }
+
   private completeJoin(
     ws: WebSocket,
     roomId: string,
     user: { id: string; username: string; avatarUrl?: string; platform?: 'discord' | 'web' },
-    initialSettings?: { name?: string; visibility?: RoomVisibility; passwordHash?: string }
+    initialSettings?: { name?: string; visibility?: RoomVisibility; passwordHash?: string },
+    reconnect?: { accessToken?: string; resumeScreenCaptureId?: string },
   ) {
     // Só sai da sala anterior depois que a entrada na nova sala foi autorizada
     const prevSession = this.sessions.get(ws);
@@ -919,15 +977,35 @@ export class RoomManager {
       return;
     }
 
+    // Recupere o ID efetivo do publicador antes de decidir se é outra aba ou uma reconexão.
+    const screen = room.screen;
+    const returningPublisherId = this.returningScreenPublisherId(room, user.id, reconnect?.accessToken);
+    if (returningPublisherId) user.id = returningPublisherId;
+    const sameLiveCapture =
+      Boolean(returningPublisherId) && screen?.info.live && screen.captureId === reconnect?.resumeScreenCaptureId;
+
+    const previousSocket = [...room.clients].find(([socket, client]) => socket !== ws && client.userId === user.id)?.[0];
+    const pendingLeave = room.pendingLeaves.get(user.id);
+    const publisherWithoutToken = screen?.info.hostId === user.id && !returningPublisherId;
+    const anotherTab =
+      (previousSocket?.readyState === WebSocket.OPEN && !sameLiveCapture) ||
+      (publisherWithoutToken && Boolean(previousSocket || pendingLeave));
+    if (anotherTab) {
+      const suffix = Math.floor(1000 + Math.random() * 9000);
+      user.id = user.id + '_tab' + suffix;
+      console.log('[WatchParty] Conexão concorrente na sala "' + roomId + '". Novo ID atribuído: "' + user.id + '".');
+    }
+
     // Se a sala estava sem host ou com host inválido, atribui ao novo usuário
     const hostBefore = room.hostId;
+    const hostCanReturn = room.pendingLeaves.has(room.hostId);
     const hostConnected = Array.from(room.clients.values()).some((c) => c.userId === room.hostId);
     if (room.hostId && user.id === room.hostId) {
       // O Host antigo voltou (restart do servidor): a janela de prioridade acabou
       if (room.hostGraceTimer) clearTimeout(room.hostGraceTimer);
       room.hostGraceTimer = undefined;
       room.hostGraceUntil = undefined;
-    } else if (!room.hostId || (!hostConnected && !(room.hostGraceUntil !== undefined && Date.now() < room.hostGraceUntil))) {
+    } else if (!room.hostId || (!hostConnected && !hostCanReturn && !(room.hostGraceUntil !== undefined && Date.now() < room.hostGraceUntil))) {
       this.setHost(room, user.id);
     }
     if (room.hostId !== hostBefore) this.schedulePersist(room);
@@ -946,34 +1024,20 @@ export class RoomManager {
       lastPing: 0,
     };
 
-    // Se havia uma desconexão pendente com grace period deste usuário, cancela
-    const pendingLeave = room.pendingLeaves.get(user.id);
-    let wasPending = false;
-    if (pendingLeave) {
+    const isReconnecting = !anotherTab && Boolean(pendingLeave || previousSocket);
+    if (isReconnecting && pendingLeave) {
       clearTimeout(pendingLeave.timer);
       room.pendingLeaves.delete(user.id);
-      wasPending = true;
+    }
+    if (isReconnecting && previousSocket) {
+      // O fechamento tardio do socket anterior não pertence à nova sessão.
+      room.clients.delete(previousSocket);
+      this.sessions.delete(previousSocket);
+      if (previousSocket.readyState === WebSocket.OPEN) previousSocket.close();
     }
 
-    // Verifica se já existe conexão com este mesmo userId
-    let isReconnecting = wasPending;
-    for (const [oldWs, s] of Array.from(room.clients.entries())) {
-      if (s.userId === user.id) {
-        if (oldWs !== ws && oldWs.readyState === WebSocket.OPEN) {
-          // Conexão concorrente detectada (ex: duas abas abertas no mesmo navegador ou sessão duplicada):
-          // Atribui um ID único para esta nova conexão para que NUNCA desconecte ou substitua a outra aba!
-          const suffix = Math.floor(1000 + Math.random() * 9000);
-          session.userId = `${user.id}_tab${suffix}`;
-          user.id = session.userId;
-          session.isHost = false; // Segunda conexão nunca rouba a liderança da primeira
-          isReconnecting = false;
-          console.log(`[WatchParty] 🔀 Conexão concorrente na sala "${roomId}". Novo ID atribuído: "${session.userId}" para "${user.username}".`);
-        } else if (oldWs !== ws) {
-          // O socket anterior caiu ou fechou: limpa e assume reconexão
-          isReconnecting = true;
-          room.clients.delete(oldWs);
-        }
-      }
+    if (isReconnecting && returningPublisherId && !sameLiveCapture) {
+      this.endScreen(room, 'stopped');
     }
 
     room.clients.set(ws, session);
@@ -994,6 +1058,11 @@ export class RoomManager {
 
     // Votação para pular em andamento: o recém-chegado também a vê
     if (room.skipVote) this.send(ws, { type: 'skip:votes', skip: this.skipVoteState(room) });
+
+    if (isReconnecting && sameLiveCapture && screen) {
+      this.notifyScreenViewers(room);
+      if (screen.rotatePending && !screen.rotateTimer) this.send(ws, { type: 'screen:rotate_key' });
+    }
 
     // Transmissão com chave: quem entra agora a recebe (o Host da transmissão é quem a gera)
     if (room.screen?.key && session.userId !== room.screen.info.hostId) {
@@ -1039,7 +1108,10 @@ export class RoomManager {
       if (session) {
         room.clients.delete(ws);
         this.sessions.delete(ws);
-        if (room.clients.size === 0) this.clearRoomPreview(roomId);
+        if (room.clients.size === 0) {
+          room.emptySince = Date.now();
+          this.clearRoomPreview(roomId);
+        }
         this.recheckAutoPauseAfterLeave(room);
         console.log(`[WatchParty] 🔌 Socket de "${session.username}" desconectado na sala "${roomId}". Restam ativos: ${room.clients.size}`);
 
@@ -1081,9 +1153,11 @@ export class RoomManager {
 
               this.broadcastMembersUpdate(room);
 
-              // Sala vazia: encerra após EMPTY_ROOM_TTL_MS (cancelado se alguém reentrar antes)
-              if (room.clients.size === 0 && room.pendingLeaves.size === 0) {
-                room.cleanupTimer = setTimeout(() => this.closeEmptyRoom(room), EMPTY_ROOM_TTL_MS);
+              // Conta o prazo desde a última conexão cair, incluindo o tempo para reconectar.
+              if (room.clients.size === 0 && room.pendingLeaves.size === 0 && room.emptySince !== undefined) {
+                const remaining = EMPTY_ROOM_TTL_MS - (Date.now() - room.emptySince);
+                if (remaining <= 0) this.closeEmptyRoom(room);
+                else room.cleanupTimer = setTimeout(() => this.closeEmptyRoom(room), remaining);
               }
             }
           };
@@ -1091,8 +1165,7 @@ export class RoomManager {
           if (immediate) {
             finalizeLeave();
           } else {
-            // Grace period de 4 segundos: evita spam de "saiu" e "entrou" no StrictMode, refresh de página ou HMR
-            const leaveTimer = setTimeout(finalizeLeave, 4000);
+            const leaveTimer = setTimeout(finalizeLeave, ROOM_RECONNECT_GRACE_MS);
             room.pendingLeaves.set(session.userId, { timer: leaveTimer, session });
           }
         }
@@ -1428,7 +1501,8 @@ export class RoomManager {
         { ...user, username: user.username.trim().slice(0, 32) || 'Espectador' },
         pw,
         accessToken,
-        initialSettings
+        initialSettings,
+        typeof msg.resumeScreenCaptureId === 'string' ? msg.resumeScreenCaptureId : undefined,
       );
     }
 
@@ -1452,7 +1526,7 @@ export class RoomManager {
 
     switch (msg.type) {
       case 'room:leave': {
-        this.handleLeave(ws);
+        this.handleLeave(ws, true);
         break;
       }
 
@@ -1873,13 +1947,22 @@ export class RoomManager {
           this.send(ws, { type: 'error', message: 'Qualidade de transmissão inválida.', code: 'screen_bad_quality' });
           return;
         }
+        if (typeof msg.captureId !== 'string' || !SCREEN_CAPTURE_ID.test(msg.captureId)) {
+          this.send(ws, { type: 'error', message: 'Identificador de captura inválido.', code: 'screen_bad_capture' });
+          return;
+        }
         let active = 0;
         for (const r of this.rooms.values()) if (r.screen) active++;
         if (active >= config.screenShare.maxLive) {
           this.send(ws, { type: 'error', message: 'Há transmissões demais no momento.', code: 'screen_busy' });
           return;
         }
-        currentRoom.screen = { info: newScreenSession(currentRoom.roomId, clientSession.userId, quality.id), usageBytes: 0, viewers: new Map() };
+        currentRoom.screen = {
+          info: newScreenSession(currentRoom.roomId, clientSession.userId, quality.id),
+          captureId: msg.captureId,
+          usageBytes: 0,
+          viewers: new Map(),
+        };
         console.log(`[Screen] Transmissão iniciada na sala "${currentRoom.roomId}" (${quality.id}).`);
         this.broadcast(currentRoom, { type: 'screen:state', screen: currentRoom.screen.info });
         break;
@@ -1905,6 +1988,7 @@ export class RoomManager {
         if (!isValidScreenEpoch(msg.epoch) || !isValidScreenKey(msg.key)) return;
         const current = screen.key;
         if (current && (msg.epoch < current.epoch || (msg.epoch === current.epoch && msg.key !== current.key))) return;
+        if (!current || msg.epoch > current.epoch) screen.rotatePending = false;
         screen.key = { epoch: msg.epoch, key: msg.key };
         // Só quem está na sala agora recebe; o Host da transmissão já tem a chave
         for (const [peerWs, peer] of currentRoom.clients) {

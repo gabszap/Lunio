@@ -15,6 +15,22 @@ export function testClientHeaders(context: BrowserContext): Record<string, strin
   return clientHeadersByContext.get(context);
 }
 
+declare global {
+  interface Window {
+    testRoomSocket?: WebSocket;
+  }
+}
+
+export function trackRoomSocket(page: Page) {
+  return page.addInitScript(() => {
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      if (new URL(this.url).pathname === '/api/ws') window.testRoomSocket = this;
+      return send.call(this, data);
+    };
+  });
+}
+
 export async function newUser(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
   // Cada usuário tem seu próprio IP na cota do servidor E2E, mesmo com todos os browsers no loopback.
   const suffix = randomBytes(8).toString('hex').match(/.{4}/g)!.join(':');

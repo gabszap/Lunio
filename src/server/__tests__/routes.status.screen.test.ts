@@ -30,7 +30,7 @@ describe('GET /api/status (screen)', () => {
 
     Object.assign(config.screenShare, { enabled: true, relayUrl: 'https://relay.test', publishToken: 'P', subscribeToken: 'S', maxLive: 5 });
     const host = joinRoom(roomManager, 'STATUSSCR', 'host');
-    roomManager.handleClientMessage(asWs(host.socket), JSON.stringify({ type: 'screen:start', quality: '720p30' }));
+    roomManager.handleClientMessage(asWs(host.socket), JSON.stringify({ type: 'screen:start', quality: '720p30', captureId: '94ca9025-d329-422a-a15d-2d4cdf8051ec' }));
     roomManager.handleClientMessage(asWs(host.socket), JSON.stringify({ type: 'screen:live' }));
     recordScreenUsage(2000, 2);
     expect((await status()).screen).toEqual({ enabled: true, live: 1, hostBytes: 2000, estimatedEgressBytes: 4000 });
