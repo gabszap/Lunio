@@ -100,6 +100,7 @@ const API_ERRORS: Record<string, string> = {
   screen_active: msg('Já existe uma transmissão nesta sala.'),
   screen_busy: msg('Há transmissões demais no momento. Tente de novo em instantes.'),
   screen_bad_quality: msg('Qualidade de transmissão inválida.'),
+  screen_bad_capture: msg('Identificador de captura inválido.'),
   internal: msg('Erro inesperado no servidor.'),
 };
 

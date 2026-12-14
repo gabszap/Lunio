@@ -1,5 +1,7 @@
-import { test, expect, type BrowserContext, type BrowserContextOptions, type Page } from '@playwright/test';
-import { confirmRoomAction, createEmptyRoom, createRoom, joinRoom, newUser, openParticipants, revealRoomDock, state, submitName, testClientHeaders, togglePlay, video, waitReady } from './helpers';
+import { test, expect, type BrowserContext, type BrowserContextOptions, type Page, type WebSocket as PlaywrightSocket } from '@playwright/test';
+import { confirmRoomAction, createEmptyRoom, createRoom, joinRoom, newUser, openParticipants, revealRoomDock, state, submitName, togglePlay, trackRoomSocket, video, waitReady } from './helpers';
+import type { RoomScreen } from '../src/types/screen';
+import type { ServerMessage } from '../src/types/sync';
 
 /**
  * Transmissão de tela, de ponta a ponta com o motor FALSO: servidor, WebSocket, token, chaves, interface e ciclo de
@@ -106,13 +108,42 @@ function installFakeEngine() {
   };
 }
 
+// Usa o estado enviado a esta sala. O contador global de /api/status inclui salas de outros testes.
+function observeRoom(page: Page) {
+  let socket: PlaywrightSocket | undefined;
+  let joined: { roomId: string; hostId: string; assignedUserId?: string; screen: RoomScreen | null } | undefined;
+  let screen: RoomScreen | null | undefined;
+  page.on('websocket', (ws) => {
+    if (new URL(ws.url()).pathname !== '/api/ws') return;
+    socket = ws;
+    joined = undefined;
+    screen = undefined;
+    ws.on('framereceived', ({ payload }) => {
+      if (socket !== ws) return;
+      const message = JSON.parse(String(payload)) as ServerMessage;
+      if (message.type === 'room:state') {
+        const { roomId, hostId, screen: initialScreen } = message.state;
+        screen = initialScreen ?? null;
+        joined = { roomId, hostId, screen, assignedUserId: message.assignedUserId };
+      } else if (message.type === 'screen:state') {
+        screen = message.screen;
+      }
+    });
+  });
+  return {
+    get socket() { return socket; },
+    get joined() { return joined; },
+    get screen() { return screen; },
+  };
+}
+
 const opened: BrowserContext[] = [];
 
 async function user(browser: import('@playwright/test').Browser, options?: BrowserContextOptions) {
   const u = await newUser(browser, options);
   opened.push(u.context);
   await u.page.addInitScript(installFakeEngine);
-  return u;
+  return { ...u, room: observeRoom(u.page) };
 }
 
 // Teste que falha no meio não pode deixar a sala ao vivo para o teste seguinte
@@ -126,22 +157,6 @@ const backdrop = (p: Page) => p.locator('video.pointer-events-none');
 const canvas = (p: Page) => p.locator('#room-live-canvas');
 const strip = (p: Page) => p.locator('#room-member-strip');
 const log = (p: Page) => p.evaluate(() => (window as unknown as { __screenLog: FakeLog }).__screenLog);
-// /api/status tem limite de pedidos por minuto (por IP): uma resposta recusada vale -1 (nunca é o valor esperado) e o poll espera
-const live = async (p: Page) => {
-  const res = await p.request.get('/api/status', { headers: testClientHeaders(p.context()) });
-  if (!res.ok()) return -1;
-  return ((await res.json()).screen?.live ?? -1) as number;
-};
-
-/**
- * `screen.live` é o contador do servidor inteiro: a sala do teste anterior ainda pode estar encerrando (o servidor dá 4 s de
- * graça a quem cai). Espera ficar em 0 antes de medir, para a linha de base ser a deste teste.
- */
-async function idle(p: Page): Promise<number> {
-  await expect.poll(() => live(p), { timeout: 25_000, intervals: [1500] }).toBe(0);
-  return 0;
-}
-
 async function reveal(p: Page) {
   await p.mouse.move(410, 330);
   await p.mouse.move(420, 340);
@@ -153,6 +168,11 @@ async function startSharing(host: Page, quality = /720p 60 fps/) {
   await host.getByRole('menuitemradio', { name: quality }).click();
   await host.getByRole('button', { name: 'Transmitir', exact: true }).click();
   await expect(stopBtn(host)).toBeVisible();
+}
+
+async function stopSharing(host: Page) {
+  await reveal(host);
+  await stopBtn(host).click();
 }
 
 async function watch(p: Page) {
@@ -212,11 +232,11 @@ test.describe('transmissão de tela (motor falso)', () => {
     await reveal(guest.page);
     await expect(shareBtn(guest.page)).toHaveCount(0);
 
-    const base = await idle(host.page);
+    await expect.poll(() => host.room.screen).toBeNull();
     await startSharing(host.page, /720p 60 fps/);
     const pubLog = await log(host.page);
     expect(pubLog.pub[0]).toEqual({ type: 'start', quality: '720p60', epoch: 1, hasUrl: true });
-    await expect.poll(() => live(host.page), { intervals: [1500] }).toBe(base + 1);
+    await expect.poll(() => host.room.screen).toMatchObject({ live: true });
 
     const hostMini = strip(host.page).getByRole('button', { name: 'Focar vídeo da sala' });
     await expect(hostMini).toBeVisible();
@@ -316,9 +336,8 @@ test.describe('transmissão de tela (motor falso)', () => {
 
     // parar: o servidor zera e o espectador é avisado
     const notice = expect(guest.page.getByText('A transmissão acabou')).toBeVisible();
-    await reveal(host.page);
-    await stopBtn(host.page).click();
-    await expect.poll(() => live(host.page), { intervals: [1500] }).toBe(base);
+    await stopSharing(host.page);
+    await expect.poll(() => host.room.screen).toBeNull();
     await notice;
     expect((await log(host.page)).pub.at(-1)!.type).toBe('stop');
 
@@ -397,7 +416,7 @@ test.describe('transmissão de tela (motor falso)', () => {
     await openParticipants(host.page);
     await host.page.getByRole('button', { name: 'Expulsar da sala' }).last().click();
     await confirmRoomAction(host.page, 'Expulsar');
-    await expect(kicked.page).not.toHaveURL(/room=/, { timeout: 15_000 });
+    await expect(kicked.page).not.toHaveURL(new RegExp(code, 'i'));
     await expect.poll(async () => (await log(host.page)).pub.filter((e) => e.type === 'rotate').length, { timeout: 15_000 }).toBe(1);
     await expect.poll(async () => (await log(stays.page)).keys, { timeout: 15_000 }).toEqual([1, 2]);
 
@@ -408,18 +427,24 @@ test.describe('transmissão de tela (motor falso)', () => {
     await openParticipants(host.page);
     await host.page.getByRole('button', { name: 'Banir da sala' }).last().click();
     await confirmRoomAction(host.page, 'Banir');
-    await expect(banned.page).not.toHaveURL(/room=/, { timeout: 15_000 });
+    await expect(banned.page).not.toHaveURL(new RegExp(code, 'i'));
     await expect.poll(async () => (await log(stays.page)).keys, { timeout: 15_000 }).toEqual([1, 2, 3]);
 
-    // sair (fecha a aba: o servidor espera a graça de 4 s antes de contar a saída)
+    // A saída pelo botão é explícita; a expiração de um socket caído tem teste com relógio falso.
     const leaves = await user(browser);
     await joinRoom(leaves.page, code, 'Edu');
     await expectWatching(leaves.page);
-    await leaves.context.close();
+    const viewport = leaves.page.viewportSize()!;
+    await leaves.page.mouse.move(viewport.width / 2, viewport.height - 4);
+    await leaves.page.getByRole('button', { name: 'Sair', exact: true }).click();
+    await confirmRoomAction(leaves.page, 'Sair');
+    await expect(leaves.page).not.toHaveURL(new RegExp(code, 'i'));
     await expect.poll(async () => (await log(stays.page)).keys, { timeout: 20_000 }).toEqual([1, 2, 3, 4]);
+    await stopSharing(host.page);
+    await expect.poll(() => host.room.screen).toBeNull();
 
     expect((await log(host.page)).pub.filter((e) => e.type === 'rotate').map((e) => e.epoch)).toEqual([2, 3, 4]);
-    await closeAll(host.context, stays.context, kicked.context, banned.context);
+    await closeAll(host.context, stays.context, kicked.context, banned.context, leaves.context);
   });
 
   test('sala vazia pela nova Home permite o Host compartilhar tela pelo palco/dock', async ({ browser }) => {
@@ -465,6 +490,8 @@ test.describe('transmissão de tela (motor falso)', () => {
 
     await canvas(guest.page).dispatchEvent('pointerdown', { pointerType: 'touch' });
     await expect(controls).toHaveCSS('opacity', '1');
+    await stopSharing(host.page);
+    await expect.poll(() => host.room.screen).toBeNull();
     await closeAll(host.context, guest.context);
   });
 
@@ -475,13 +502,13 @@ test.describe('transmissão de tela (motor falso)', () => {
     });
     await createRoom(host.page, 'Ana');
     await waitReady(host.page);
-    const base = await idle(host.page);
+    await expect.poll(() => host.room.screen).toBeNull();
     await revealRoomDock(host.page);
     await shareBtn(host.page).click();
     await host.page.getByRole('button', { name: 'Transmitir', exact: true }).click();
     await expect.poll(async () => (await log(host.page)).pub.map((e) => e.type)).toContain('start');
     await expect.poll(async () => (await log(host.page)).pub.map((e) => e.type)).toContain('stop');
-    expect(await live(host.page)).toBe(base);
+    await expect.poll(() => host.room.screen).toBeNull();
     await expect(stopBtn(host.page)).toHaveCount(0);
     await expect(host.page.getByRole('alert')).toHaveCount(0);
     await revealRoomDock(host.page);
@@ -545,7 +572,7 @@ test.describe('transmissão de tela (motor falso)', () => {
     await expect(guest.page.getByRole('button', { name: 'Focar vídeo da sala' })).toHaveCount(0);
     await expect(host.page.getByText('por Ana')).toBeVisible();
     await reveal(host.page);
-    await stopBtn(host.page).click();
+    await stopSharing(host.page);
     await expect(host.page.getByRole('button', { name: 'Escolher vídeo' })).toBeVisible();
     await expect(guest.page.locator('#room-member-grid')).toBeVisible();
   });
@@ -700,13 +727,57 @@ test.describe('transmissão de tela (motor falso)', () => {
     const code = await createRoom(host.page, 'Ana');
     await joinRoom(guest.page, code, 'Bia');
     await waitReady(host.page);
-    const base = await idle(host.page);
     await startSharing(host.page);
     await watch(guest.page);
-    const notice = expect(guest.page.getByText('A transmissão acabou')).toBeVisible({ timeout: 25_000 });
-    await host.page.reload();
-    await expect.poll(() => live(host.page), { timeout: 25_000, intervals: [1500] }).toBe(base);
-    await notice;
+    await expect.poll(() => host.room.screen).toMatchObject({ live: true });
+    const { hostId } = host.room.joined!;
+
+    await Promise.all([
+      expect(guest.page.getByText('A transmissão acabou')).toBeVisible({ timeout: 25_000 }),
+      (async () => {
+        await host.page.reload();
+        await submitName(host.page, 'Ana');
+      })(),
+    ]);
+    await expect.poll(() => host.room.joined).toMatchObject({
+      roomId: code, hostId, assignedUserId: hostId, screen: null,
+    });
+    await expect.poll(() => guest.room.screen).toBeNull();
+    await expect(stopBtn(host.page)).toHaveCount(0);
+    await closeAll(host.context, guest.context);
+  });
+
+  test('queda só do WebSocket do Host mantém a captura e o espectador inscrito', async ({ browser }) => {
+    const host = await user(browser);
+    const guest = await user(browser);
+    await trackRoomSocket(host.page);
+    const code = await createRoom(host.page, 'Ana');
+    await joinRoom(guest.page, code, 'Bia');
+    await waitReady(host.page);
+    await startSharing(host.page);
+    await watch(guest.page);
+    await expect.poll(() => host.room.screen).toMatchObject({ live: true });
+    const { hostId } = host.room.joined!;
+    const { sessionId } = host.room.screen!;
+    const previousSocket = host.room.socket!;
+
+    await Promise.all([
+      previousSocket.waitForEvent('close'),
+      host.page.evaluate(() => window.testRoomSocket!.close()),
+    ]);
+    await expect.poll(() => host.room.joined).toMatchObject({
+      roomId: code, hostId, assignedUserId: hostId, screen: { sessionId, live: true },
+    });
+    expect(host.room.socket).not.toBe(previousSocket);
+    await expect(stopBtn(host.page)).toBeVisible();
+    await expect(canvas(guest.page)).toBeVisible();
+    await expect(host.page.getByLabel(/Assistindo \(1\): Bia/)).toBeVisible();
+    expect((await log(host.page)).pub.map((event) => event.type)).toEqual(['start']);
+    expect((await log(guest.page)).view).toEqual(['watch']);
+    await expect(guest.page.getByText('A transmissão acabou')).toHaveCount(0);
+
+    await stopSharing(host.page);
+    await expect.poll(() => host.room.screen).toBeNull();
     await closeAll(host.context, guest.context);
   });
 
@@ -716,14 +787,13 @@ test.describe('transmissão de tela (motor falso)', () => {
     const code = await createRoom(host.page, 'Ana');
     await joinRoom(guest.page, code, 'Bia');
     await waitReady(host.page);
-    const base = await idle(host.page);
     await startSharing(host.page);
     await watch(guest.page);
     const notice = expect(guest.page.getByText('A transmissão acabou')).toBeVisible({ timeout: 25_000 });
     await openParticipants(host.page);
     await host.page.getByRole('button', { name: 'Passar Host' }).first().click();
     await confirmRoomAction(host.page, 'Passar Host');
-    await expect.poll(() => live(host.page), { timeout: 25_000, intervals: [1500] }).toBe(base);
+    await expect.poll(() => guest.room.screen).toBeNull();
     await notice;
     await closeAll(host.context, guest.context);
   });
