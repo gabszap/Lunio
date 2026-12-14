@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createRoom, newUser } from './helpers';
+import { createRoom, newUser, video, waitReady } from './helpers';
 
 /**
  * O servidor nunca recodifica vídeo: quem decodifica é o navegador. Quando ele não decodifica o codec do arquivo, o
@@ -53,6 +53,16 @@ test('H.264 comum não gera aviso', async ({ browser }) => {
   await page.waitForTimeout(2500);
   await expect(page.locator('#video-codec-notice')).toHaveCount(0);
   await context.close();
+});
+
+test('as estatísticas mostram a posição com a porcentagem do vídeo', async ({ page }) => {
+  await createRoom(page, 'Ana');
+  await waitReady(page);
+  await video(page).evaluate((element: HTMLVideoElement) => {
+    element.currentTime = element.duration * 0.805;
+  });
+  await page.keyboard.press('i');
+  await expect(page.locator('#video-stats-overlay')).toContainText('01:36 (80%) / 02:00');
 });
 
 test('áudio principal em Dolby Digital (AC-3) aciona conversão automática via HLS sem precisar trocar de faixa', async ({ browser }) => {

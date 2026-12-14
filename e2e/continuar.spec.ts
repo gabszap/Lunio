@@ -353,6 +353,40 @@ test.describe('Continuar assistindo', () => {
     await expect.poll(async () => (await state(page)).src).toContain('episode%3D02%26release%3Danother');
   });
 
+  for (const hasEquivalent of [true, false]) {
+    test(`o cartão de próximo episódio ${hasEquivalent ? 'reaproveita a edição atual' : 'abre as fontes quando a edição atual falta'}`, async ({ page }) => {
+      await setup(page);
+      await page.route(`http://127.0.0.1:${ADDON_PORT}/stream/series/**`, (route) => {
+        const episode = decodeURIComponent(route.request().url()).includes('tt2:1:2') ? '02' : '01';
+        const release = (resolution: string, name: string) => ({
+          name,
+          url: `${FIXTURE_URL}?episode=${episode}&res=${resolution}`,
+          behaviorHints: { filename: `[Erai-raws] Série Dois - ${episode} [${resolution}][H264][Multiple Subtitle].mkv` },
+        });
+        const alternative = release('720p', 'Erai-raws 720p');
+        const streams = episode === '01' || hasEquivalent
+          ? [alternative, release('1080p', 'Filme.1080p.H264.mkv')]
+          : [alternative];
+        return route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { streams } });
+      });
+      await playEpisodeOne(page);
+      await expect.poll(() => page.evaluate(() =>
+        JSON.parse(sessionStorage.getItem('lunio_active_series_context') || '{}').releaseProfile,
+      )).toMatch(/^[0-9a-f]{64}$/);
+
+      await seekAndPlay(page, 106);
+      await page.getByRole('button', { name: 'Escolher fonte do próximo' }).click();
+      const overlay = page.locator('#player-episodes-overlay');
+      if (hasEquivalent) {
+        await expect.poll(async () => (await state(page)).src).toContain('episode%3D02%26res%3D1080p');
+        await expect(overlay).toHaveCount(0);
+      } else {
+        await expect(overlay.getByRole('button', { name: /Erai-raws 720p/ })).toBeVisible();
+        await expect.poll(async () => (await state(page)).src).toContain('episode%3D01%26res%3D1080p');
+      }
+    });
+  }
+
   test('guarda título, episódio e posição (sem o link), aparece no catálogo e o vídeo reabre onde parou', async ({ browser }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await setup(page);

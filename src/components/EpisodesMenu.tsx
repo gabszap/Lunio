@@ -22,7 +22,7 @@ interface EpisodesOverlayProps {
   onSelectEpisodeStream: (episode: CatalogEpisode, stream: StreamOption) => void;
   onQueueEpisodeStream?: (episode: CatalogEpisode, stream: StreamOption) => Promise<string | null>;
   queuedEpisodeIds?: ReadonlySet<string>;
-  /** Quando definido ao abrir, já pula direto para as fontes deste episódio (ex.: cartão "Próximo episódio"). */
+  /** Episódio a tocar ao abrir pelo cartão "Próximo episódio". */
   initialTargetEpisode?: CatalogEpisode | null;
   isViewer?: boolean;
 }
@@ -147,9 +147,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
 
   const [selectedSeason, setSelectedSeason] = useState<number>(seriesContext.season || 1);
   const [episodeMenu, setEpisodeMenu] = useState<EpisodeMenuAnchor | null>(null);
-  const [navigation, setNavigation] = useState<EpisodeNavigation | null>(
-    initialTargetEpisode ? { episode: initialTargetEpisode, direction: 'direct', action: 'play' } : null,
-  );
+  const [navigation, setNavigation] = useState<EpisodeNavigation | null>(null);
   const targetEpisode = navigation?.episode ?? null;
   const showingSources = navigation?.direction === 'direct' || navigation?.direction === 'forward';
   const queueAction = navigation?.action === 'queue';
@@ -162,21 +160,6 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
   useLayoutEffect(() => {
     setQueueing(false);
     return () => { queueAttempt.current = null; };
-  }, [open, initialTargetEpisode]);
-
-  // Carrega os addons ao abrir
-  useEffect(() => {
-    setEpisodeMenu(null);
-    if (open) {
-      setAddons(loadAddons());
-      if (initialTargetEpisode) {
-        setSelectedSeason(initialTargetEpisode.season);
-        setNavigation({ episode: initialTargetEpisode, direction: 'direct', action: 'play' });
-      }
-    } else {
-      setNavigation(null);
-      setQueueFeedback(null);
-    }
   }, [open, initialTargetEpisode]);
 
   // Sincroniza temporada ativa com o episódio em reprodução
@@ -234,6 +217,22 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
     const releaseMatch = releaseProfile ? { profile: releaseProfile, currentEpisodeId } : undefined;
     setNavigation({ episode, direction: 'forward', action, releaseMatch });
   };
+
+  const selectInitialEpisode = useEffectEvent((episode: CatalogEpisode) => {
+    setSelectedSeason(episode.season);
+    selectEpisode(episode, 'play');
+  });
+
+  useEffect(() => {
+    if (open) {
+      setAddons(loadAddons());
+      if (initialTargetEpisode) selectInitialEpisode(initialTargetEpisode);
+    } else {
+      setEpisodeMenu(null);
+      setNavigation(null);
+      setQueueFeedback(null);
+    }
+  }, [open, initialTargetEpisode]);
 
   const queueEpisode = async (episode: CatalogEpisode, option: StreamOption) => {
     if (!onQueueEpisodeStream || queueAttempt.current) return;

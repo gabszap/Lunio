@@ -134,6 +134,10 @@ export const VideoStatsOverlay: React.FC<VideoStatsOverlayProps> = ({
     : t('Desativada');
 
   const dropPct = live.totalFrames > 0 ? ((live.droppedFrames / live.totalFrames) * 100).toFixed(1) : '0.0';
+  const playbackPercent = Number.isFinite(currentTime) && Number.isFinite(duration) && duration > 0
+    ? Math.floor(Math.min(100, Math.max(0, (currentTime / duration) * 100))) : null;
+  const elapsed = formatTime(currentTime) + (playbackPercent === null ? '' : ` (${playbackPercent}%)`);
+  const total = Number.isFinite(duration) ? formatTime(duration) : '—';
 
   const rows: Array<{ label: string; value: string }> = [
     { label: t('Entrega'), value: [deliveryMode, mediaMeta?.container].filter(Boolean).join(' · ') },
@@ -144,7 +148,7 @@ export const VideoStatsOverlay: React.FC<VideoStatsOverlayProps> = ({
     { label: t('Legenda'), value: subtitleLine },
     {
       label: t('Buffer'),
-      value: `+${bufferAhead.toFixed(1)} s · ${formatTime(currentTime)} / ${formatTime(duration)}${playbackRate !== 1 ? ` · ${playbackRate}×` : ''}`,
+      value: `+${bufferAhead.toFixed(1)} s · ${elapsed} / ${total}${playbackRate !== 1 ? ` · ${playbackRate}×` : ''}`,
     },
     {
       label: t('Quadros'),
