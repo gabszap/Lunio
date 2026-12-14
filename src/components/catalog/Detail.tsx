@@ -245,7 +245,7 @@ export const Detail: React.FC<DetailProps> = ({ item, continueEntry, initialSeas
     isSeries && seasons.length
       ? `${seasons.filter((s) => s >= 1).length || seasons.length} ${(seasons.filter((s) => s >= 1).length || seasons.length) === 1 ? t('temporada') : t('temporadas')}`
       : data.runtime,
-    data.genres.slice(0, 3).map((g) => t(GENRES_PT[g] || g)).join(', '),
+    data.genres.map((g) => t(GENRES_PT[g] || g)).join(', '),
   ].filter(Boolean);
 
   return (
