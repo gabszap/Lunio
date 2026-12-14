@@ -9,6 +9,7 @@ import { playabilityLabel, playabilityReasonText } from '../lib/streamPlayabilit
 import { useStreams } from './catalog/useStreams';
 import { LastUsedReleaseBadge } from './catalog/StreamList';
 import { Badge, IconButton, Spinner, cx, useDismiss } from './ui';
+import { reducedMotion, useGsap } from './motion';
 import { t } from '../lib/i18n';
 import { discordManager } from '../lib/discord';
 import { findEquivalentEpisodeRelease } from '../lib/lastUsedRelease';
@@ -37,7 +38,7 @@ type EpisodeAction = 'play' | 'queue';
 
 interface EpisodeNavigation {
   episode: CatalogEpisode;
-  direction: 'direct' | 'forward' | 'back';
+  direction: 'direct' | 'forward' | 'back' | 'queued';
   action: EpisodeAction;
   releaseMatch?: { profile: string; currentEpisodeId: string };
 }
@@ -143,6 +144,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const sourcesRef = useRef<HTMLDivElement>(null);
+  const gsap = useGsap();
   useDismiss(open, onClose, containerRef, toggleRef);
 
   const [selectedSeason, setSelectedSeason] = useState<number>(seriesContext.season || 1);
@@ -200,15 +202,42 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
     if (!open || !navigation || navigation.direction === 'direct') return;
     const forward = navigation.direction === 'forward';
     const incoming = forward ? sourcesRef.current : listRef.current;
-    if (!incoming) return;
+    const outgoing = forward ? listRef.current : sourcesRef.current;
+    if (!incoming || !outgoing) return;
 
     const card = forward ? null : incoming.querySelector<HTMLElement>(
       `[data-episode-id="${CSS.escape(navigation.episode.id)}"]`,
     );
     (card ?? incoming.querySelector('h3'))?.focus({ preventScroll: true });
 
-    setNavigation(forward ? { ...navigation, direction: 'direct' } : null);
-  }, [navigation, open]);
+    if (!gsap || reducedMotion()) {
+      setNavigation(forward ? { ...navigation, direction: 'direct' } : null);
+      return;
+    }
+
+    const direction = forward ? 1 : -1;
+    const highlight = card?.querySelector('[data-episode-queue-highlight]');
+    const context = gsap.context(() => {
+      const timeline = gsap.timeline({
+        onComplete: () => {
+          if (!forward) setNavigation((current) => current === navigation ? null : current);
+        },
+      })
+        .fromTo(outgoing, { x: 0, opacity: 1 }, {
+          x: -direction * 52, opacity: 0, duration: 0.19, ease: 'power2.inOut',
+          clearProps: 'transform,opacity',
+        }, 0)
+        .fromTo(incoming, { x: direction * 68, opacity: 0 }, {
+          x: 0, opacity: 1, duration: 0.28, ease: 'power2.out', clearProps: 'transform,opacity',
+        }, 0.045);
+
+      if (highlight) {
+        timeline.fromTo(highlight, { opacity: 0 }, { opacity: 1, duration: 0.13 }, 0.2)
+          .to(highlight, { opacity: 0, duration: 0.47, clearProps: 'opacity' });
+      }
+    }, containerRef);
+    return () => context.revert();
+  }, [gsap, navigation, open]);
 
   const selectEpisode = (episode: CatalogEpisode, action: EpisodeAction) => {
     setEpisodeMenu(null);
@@ -245,7 +274,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
     queueAttempt.current = null;
     setQueueing(false);
     setQueueFeedback({ text: error ?? t('Episódio adicionado à fila.'), error: error !== null });
-    if (!error) setNavigation({ episode, direction: 'back', action: 'queue' });
+    if (!error) setNavigation({ episode, direction: 'queued', action: 'queue' });
   };
 
   const selectStream = (episode: CatalogEpisode, option: StreamOption, action: EpisodeAction) => {
@@ -294,8 +323,9 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
         }
       }}
     >
-      {showingSources && navigation && targetEpisode && (
-        <div key={targetEpisode.id} ref={sourcesRef} data-episodes-view="sources" className={EPISODE_VIEW}>
+      {navigation && targetEpisode && (
+        <div key={targetEpisode.id} ref={sourcesRef} data-episodes-view="sources" inert={!showingSources} aria-hidden={!showingSources}
+          className={cx(EPISODE_VIEW, !showingSources && 'opacity-0')}>
           <EpisodesHeader
             title={`${episodeTag(targetEpisode.season, targetEpisode.episode)} · ${targetEpisode.title || t('Episódio {v1}', { v1: targetEpisode.episode })}`}
             subtitle={matchingRelease ? t('Buscando o mesmo release…') : queueAction
@@ -396,7 +426,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
           )}
         </div>
       )}
-      <div ref={listRef} data-episodes-view="list" inert={showingSources}
+      <div ref={listRef} data-episodes-view="list" inert={showingSources} aria-hidden={showingSources}
         className={cx(EPISODE_VIEW, showingSources && 'opacity-0')}>
           <EpisodesHeader title={t('Episódios')} subtitle={seriesContext.seriesTitle} onClose={onClose} />
           {queueFeedback && !queueFeedback.error && (
@@ -473,6 +503,10 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                     aria-controls={menuOpen ? 'player-episode-actions' : undefined}
                     onClick={(e) => setEpisodeMenu(menuOpen ? null : { episode: ep, trigger: e.currentTarget })}
                     className="flex flex-1 items-center gap-3 p-2 min-w-0 rounded-[inherit] text-left cursor-pointer disabled:cursor-default">
+                    {navigation?.direction === 'queued' && navigation.episode.id === ep.id && (
+                      <span data-episode-queue-highlight aria-hidden="true"
+                        className="absolute inset-0 rounded-[inherit] border border-lu-success/70 bg-lu-success/10 opacity-0 pointer-events-none" />
+                    )}
                     {/* Thumbnail do episódio 16:9 compacta (96x54) */}
                     <span data-episode-thumbnail className="relative w-24 h-[54px] min-w-[96px] max-w-[96px] min-h-[54px] max-h-[54px] shrink-0 rounded-[8px] overflow-hidden bg-lu-bg border border-white/10">
                       {ep.thumbnail ? (

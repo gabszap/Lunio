@@ -1,16 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, CalendarDays, ChevronLeft, ChevronRight, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { apiFetch } from '../../lib/access';
 import { calendarWeek, localDayKey, matchCalendarItem, filterCalendarEvents, parseCalendarFilters, type CalendarData, type CalendarEvent, type CalendarMatches, type CalendarFilters } from '../../lib/calendar';
 import { fetchMeta, type CatalogItem } from '../../lib/catalog';
 import { t, useLang } from '../../lib/i18n';
 import { GhostButton, IconButton, PillTabs, Spinner, TextButton, cx } from '../ui';
+import { MotionLayout, reducedMotion, useFlip } from '../motion';
 import { CalendarSettings } from './CalendarSettings';
 import { CalendarFilterSummary } from './CalendarFilterSummary';
 
 interface Props { myList: CatalogItem[]; onOpen: (item: CatalogItem, seasonMalId: string) => void; onBack: () => void }
 const PREFS = 'lunio_calendar_filters';
 const ONLY_MINE = 'lunio_calendar_only_mine';
+const CARD_ENTRANCE = { offsetY: 16, duration: 0.36, stagger: 0.08 };
 function loadFilters(): CalendarFilters {
   try { return parseCalendarFilters(JSON.parse(localStorage.getItem(PREFS) || 'null')); } catch { return parseCalendarFilters(null); }
 }
@@ -22,6 +24,9 @@ async function readJson<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 /** Agenda pública do AnimeSchedule: somente Sub e Dub; lista pessoal continua no navegador. */
 export function Calendar({ myList, onOpen, onBack }: Props) {
+  const motion = useFlip();
+  const calendarRef = useRef<HTMLDivElement>(null);
+  const exitAnimation = useRef<gsap.core.Tween | null>(null);
   const lang = useLang();
   const locale = lang === 'pt' ? 'pt-BR' : 'en-US';
   const [anchor, setAnchor] = useState(() => new Date());
@@ -66,6 +71,11 @@ export function Calendar({ myList, onOpen, onBack }: Props) {
 
   useEffect(() => { try { localStorage.setItem(PREFS, JSON.stringify(filters)); } catch { /* armazenamento indisponível */ } }, [filters]);
   useEffect(() => { try { localStorage.setItem(ONLY_MINE, String(onlyMine)); } catch { /* armazenamento indisponível */ } }, [onlyMine]);
+
+  useLayoutEffect(() => () => {
+    exitAnimation.current?.revert();
+    exitAnimation.current = null;
+  }, [filters, onlyMine, weekKey]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -130,6 +140,28 @@ export function Calendar({ myList, onOpen, onBack }: Props) {
   });
   const count = buckets.reduce((sum, bucket) => sum + bucket.events.length, 0);
   const undated = filtered.filter(event => !event.at && event.delayed);
+  const eventCards = () => Array.from(calendarRef.current?.querySelectorAll<HTMLElement>('[data-calendar-event]') ?? []);
+  const toggleLibrary = () => {
+    if (exitAnimation.current) {
+      exitAnimation.current.revert();
+      exitAnimation.current = null;
+      return;
+    }
+    if (onlyMine || !motion || reducedMotion()) {
+      setOnlyMine(!onlyMine);
+      return;
+    }
+    const leaving = new Set(filtered.filter((event) => !matchCalendarItem(event, myList, resolved)).map((event) => event.key));
+    const cards = eventCards().filter((card) => leaving.has(card.dataset.calendarEvent!));
+    if (cards.length === 0) {
+      setOnlyMine(true);
+      return;
+    }
+    exitAnimation.current = motion.gsap.to(cards, {
+      opacity: 0, duration: 0.15, ease: 'power1.out', overwrite: 'auto',
+      onComplete: () => setOnlyMine(true),
+    });
+  };
   const moveWeek = (step: number) => {
     const target = step < 0 ? activeData?.navigation?.previous : activeData?.navigation?.next;
     if (target && !loading) setAnchor(new Date(`${target}T12:00:00`));
@@ -151,7 +183,7 @@ export function Calendar({ myList, onOpen, onBack }: Props) {
     finally { setOpening(null); }
   };
   const renderEvent = (event: CalendarEvent) => (
-    <button key={event.key} type="button" onClick={() => void open(event)} disabled={opening !== null}
+    <button key={event.key} data-calendar-event={event.key} type="button" onClick={() => void open(event)} disabled={opening !== null}
       aria-label={t('Abrir {title}, episódio {episode}, {kind}', { title: titleFor(event), episode: event.episode, kind: event.kind === 'sub' ? 'Sub' : 'Dub' })}
       className="group block w-full text-left rounded-[10px] overflow-hidden bg-lu-surface border border-lu-border hover:border-lu-accent/60 transition-colors disabled:cursor-wait">
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 px-2 py-2 text-[12px] bg-lu-elevated">
@@ -175,7 +207,7 @@ export function Calendar({ myList, onOpen, onBack }: Props) {
   );
 
   return (
-    <div className="flex flex-col gap-6">
+    <div ref={calendarRef} className="flex flex-col gap-6">
       <div><TextButton onClick={onBack}><ChevronLeft size={18} />{t('Catálogo')}</TextButton></div>
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -197,7 +229,7 @@ export function Calendar({ myList, onOpen, onBack }: Props) {
       </div>
       <div className="flex flex-wrap gap-3 items-center">
         <div className="flex items-center gap-2 shrink-0">
-          <GhostButton aria-pressed={onlyMine} onClick={() => setOnlyMine(value => !value)} className={onlyMine ? '!bg-lu-tint !border-lu-accent/40 !text-lu-accent' : undefined}><Bookmark size={16} />{t('Biblioteca')}</GhostButton>
+          <GhostButton aria-pressed={onlyMine} onClick={toggleLibrary} className={onlyMine ? '!bg-lu-tint !border-lu-accent/40 !text-lu-accent' : undefined}><Bookmark size={16} />{t('Biblioteca')}</GhostButton>
           <GhostButton onClick={() => setFiltersOpen(value => !value)} aria-expanded={filtersOpen}><SlidersHorizontal size={16} />{t('Filtros')}</GhostButton>
         </div>
         <CalendarFilterSummary filters={filters} onlyMine={onlyMine} />
@@ -221,6 +253,7 @@ export function Calendar({ myList, onOpen, onBack }: Props) {
         {onlyMine && mappingFailures > 0 && <p role="status" className="m-0 text-[13px] text-lu-warning">{t('{count} títulos da Biblioteca não puderam ser conferidos.', { count: mappingFailures })}</p>}
         {onlyMine && mappingIncomplete && <p role="status" className="m-0 text-[13px] text-lu-warning">{t('Não foi possível conferir toda a agenda. Alguns animes da sua lista podem estar ausentes.')}</p>}
         {onlyMine && !checking && myList.filter(i => i.type !== 'movie').length === 0 && <p className="m-0 text-[14px] text-lu-muted">{t('Adicione animes à Biblioteca para acompanhar os lançamentos aqui.')}</p>}
+        <MotionLayout key={weekKey} engine={motion} layoutKey={String(onlyMine)} elements={eventCards} enter={CARD_ENTRANCE}>
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-7 gap-3 items-start">
           {buckets.map(({ day, key, events }) => <section key={key} aria-current={key === today ? 'date' : undefined} aria-label={day.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' })}
             className={cx('min-w-0 rounded-[16px] p-1.5', events.length === 0 && count > 0 && key !== today && 'hidden xl:block', key === today ? 'border-2 border-lu-accent/70 bg-lu-tint/40' : 'border border-lu-border-strong bg-lu-bg2/70')}>
@@ -232,6 +265,7 @@ export function Calendar({ myList, onOpen, onBack }: Props) {
           </section>)}
         </div>
         {undated.length > 0 && <section aria-label={t('Adiados sem data')}><h2 className="text-[15px] font-semibold">{t('Adiados sem data')}</h2><div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">{undated.map(renderEvent)}</div></section>}
+        </MotionLayout>
         <footer className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-lu-muted border-t border-lu-border pt-4">
           <a href="https://animeschedule.net/" target="_blank" rel="noopener noreferrer" className="text-lu-muted hover:text-lu-text">{t('Horários por AnimeSchedule.net')}</a>
           <span>{t('A programação pode mudar.')}</span>

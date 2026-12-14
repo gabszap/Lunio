@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Users, X } from 'lucide-react';
 import { t } from '../../lib/i18n';
 import { syncManager } from '../../lib/sync';
 import type { ChatMessage, PlaylistItem, RoomState } from '../../types/sync';
 import { IconButton, PrimaryButton, cx, useSlidingPill } from '../ui';
+import { reducedMotion, useGsap } from '../motion';
 import { ChatTab } from './ChatTab';
 import { MembersTab } from './MembersTab';
 import { QueueTab } from './QueueTab';
@@ -17,6 +18,75 @@ const SIDEBAR_TAB_ORDER: Record<RoomSidebarTab, number> = {
   chat: 2,
   members: 3,
 };
+const DRAWER = '(width < 64rem)';
+
+function useSidebarMotion(open: boolean, isFullscreen: boolean) {
+  const ref = useRef<HTMLElement>(null);
+  const gsap = useGsap();
+  const [drawer, setDrawer] = useState(() => window.matchMedia(DRAWER).matches);
+  const [reduce, setReduce] = useState(reducedMotion);
+  const overlay = isFullscreen || drawer;
+  const lastOverlay = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    const breakpoint = window.matchMedia(DRAWER);
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => {
+      setDrawer(breakpoint.matches);
+      setReduce(preference.matches);
+    };
+    breakpoint.addEventListener('change', update);
+    preference.addEventListener('change', update);
+    return () => {
+      breakpoint.removeEventListener('change', update);
+      preference.removeEventListener('change', update);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!gsap || !node) return;
+    const sameLayout = lastOverlay.current === overlay;
+    lastOverlay.current = overlay;
+    if (!sameLayout) gsap.set(node, { clearProps: 'width,marginLeft,transform,opacity' });
+    // No desktop a largura efetiva da barra libera espaço para o palco na mesma animação.
+    const end = overlay
+      ? { xPercent: open ? 0 : 100, x: open ? 0 : 24, opacity: open ? 1 : 0 }
+      : { width: open ? 360 : 0, marginLeft: open ? 0 : -12, opacity: open ? 1 : 0 };
+    const tween = gsap.to(node, {
+      ...end, duration: sameLayout && !reduce ? 0.32 : 0, ease: 'power2.out',
+    });
+    return () => { tween.kill(); };
+  }, [gsap, open, overlay, reduce]);
+
+  return { ref, gsap };
+}
+
+function useRequestQueuePulse(
+  gsap: ReturnType<typeof useGsap>, open: boolean, requests: PlaylistItem[], playlist: PlaylistItem[],
+) {
+  const badgeRef = useRef<HTMLSpanElement>(null);
+  const previousRequests = useRef(requests);
+  const animation = useRef<gsap.core.Tween | null>(null);
+
+  useLayoutEffect(() => {
+    const previous = previousRequests.current;
+    previousRequests.current = requests;
+    const badge = badgeRef.current;
+    if (!gsap || !open || !badge || previous === requests || reducedMotion()) return;
+    const queued = new Set(playlist.map((item) => item.id));
+    if (!previous.some((item) => queued.has(item.id) && !requests.some((request) => request.id === item.id))) return;
+    animation.current?.revert();
+    const { color } = getComputedStyle(badge);
+    const accent = getComputedStyle(badge).getPropertyValue('--color-lu-accent').trim();
+    animation.current = gsap.fromTo(badge, { scale: 1.3, color: accent }, {
+      scale: 1, color, duration: 0.4, delay: 0.12, ease: 'power2.out', clearProps: 'transform,color',
+    });
+  }, [gsap, open, playlist, requests]);
+
+  useLayoutEffect(() => () => { animation.current?.revert(); animation.current = null; }, [open]);
+  return badgeRef;
+}
 
 export interface RoomSidebarProps {
   open: boolean;
@@ -45,6 +115,7 @@ export const RoomSidebar: React.FC<RoomSidebarProps> = ({
   isFullscreen = false,
   focusMemberId,
 }) => {
+  const { ref: sidebarRef, gsap } = useSidebarMotion(open, isFullscreen);
   const [roomState, setRoomState] = useState<RoomState | null>(() => syncManager.getRoomState());
   const [currentUser, setCurrentUser] = useState(() => syncManager.getUser());
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => [...syncManager.getChatHistory()]);
@@ -75,8 +146,10 @@ export const RoomSidebar: React.FC<RoomSidebarProps> = ({
   const status = syncManager.getStatus();
   const isHost = syncManager.isRoomHost();
   const members = roomState?.members || [];
-  const queueCount = roomState?.playlist?.length ?? syncManager.getPlaylist().length;
-  const requests = (roomState as (RoomState & { requests?: PlaylistItem[] }) | null)?.requests ?? [];
+  const playlist = roomState?.playlist ?? syncManager.getPlaylist();
+  const queueCount = playlist.length;
+  const requests = roomState?.requests ?? [];
+  const queueBadgeRef = useRequestQueuePulse(gsap, open, requests, playlist);
 
   const [tabNav, setTabNav] = useState<{ tab: RoomSidebarTab; dir: 'right' | 'left' | null }>({
     tab: activeTab,
@@ -107,26 +180,30 @@ export const RoomSidebar: React.FC<RoomSidebarProps> = ({
 
   return (
     <aside
+      ref={sidebarRef}
+      data-room-sidebar
+      data-fullscreen={isFullscreen || undefined}
       role="complementary"
       aria-label={t('Watch Party')}
       aria-hidden={!open}
-      inert={!open ? ('' as unknown as boolean) : undefined}
+      inert={!open}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       className={cx(
         'rounded-2xl bg-lu-bg2 border border-lu-border flex flex-col min-h-0 overflow-hidden text-lu-text cursor-auto',
+        !gsap && 'transition-[width,opacity,margin,transform,translate] duration-200 ease-out motion-reduce:transition-none',
         isFullscreen
           ? cx(
-              'fixed inset-y-3 right-3 z-50 w-[min(360px,calc(100vw-24px))] shadow-[0_24px_64px_rgba(0,0,0,0.6)] transition-[transform,opacity] duration-200 ease-out',
-              open ? 'translate-x-0 opacity-100 pointer-events-auto' : 'translate-x-[calc(100%+24px)] opacity-0 pointer-events-none'
+              'fixed inset-y-3 right-3 z-50 w-[min(360px,calc(100vw-24px))] shadow-[0_24px_64px_rgba(0,0,0,0.6)]',
+              !gsap && !open && 'translate-x-[calc(100%+24px)] opacity-0'
             )
           : cx(
-              'flex-none transition-[width,opacity,margin,transform] duration-200 ease-out',
+              'flex-none',
               'max-lg:fixed max-lg:inset-y-3 max-lg:right-3 max-lg:z-50 max-lg:w-[min(360px,calc(100vw-24px))] max-lg:shadow-[0_24px_64px_rgba(0,0,0,0.6)]',
-              open
-                ? 'lg:w-[360px] opacity-100 max-lg:translate-x-0 pointer-events-auto'
-                : 'lg:w-0 lg:-ml-3 lg:border-transparent opacity-0 max-lg:translate-x-[calc(100%+24px)] pointer-events-none'
-            )
+              open ? 'lg:w-[360px]' : 'lg:w-0 lg:-ml-3 lg:border-transparent',
+              !gsap && !open && 'opacity-0 max-lg:translate-x-[calc(100%+24px)]'
+            ),
+        open ? 'pointer-events-auto' : 'pointer-events-none'
       )}
     >
       {/* Cabeçalho compacto com botão de fechar quando em tela cheia ou drawer (< lg) */}
@@ -189,6 +266,8 @@ export const RoomSidebar: React.FC<RoomSidebarProps> = ({
                     <span>{tab.label}</span>
                     {tab.count !== undefined && (
                       <span
+                        ref={tab.id === 'queue' ? queueBadgeRef : undefined}
+                        data-request-queue-count={tab.id === 'queue' || undefined}
                         className={cx(
                           'flex-none text-[10.5px] leading-none tabular',
                           tab.accentBadge
@@ -209,6 +288,7 @@ export const RoomSidebar: React.FC<RoomSidebarProps> = ({
             <div key="requests" className={cx('flex-1 min-h-0 flex flex-col', panelAnimClass)}>
               <RequestsTab
                 requests={requests}
+                active={open}
                 isHost={isHost}
                 currentUserId={currentUser.id}
                 onApprove={onApproveRequest}

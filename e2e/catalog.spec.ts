@@ -68,6 +68,26 @@ const openCatalog = async (page: Page) => {
 };
 
 test.describe('Catálogo (fonte configurada no servidor)', () => {
+  test('a capa acompanha a abertura do detalhe e a volta ao card', async ({ page }) => {
+    await mockCatalog(page);
+    await openCatalog(page);
+    const card = page.getByRole('button', { name: /Anime Três/ });
+    await card.click();
+    const copy = page.locator('[data-catalog-poster-motion]');
+    await expect(copy).toHaveCount(1);
+    await expect(copy).toHaveCount(0);
+    await page.getByRole('button', { name: 'Catálogo', exact: true }).click();
+    await expect(copy).toHaveCount(1);
+    await expect(copy).toHaveCount(0);
+    await expect(card).toBeVisible();
+    await expect(card).toBeFocused();
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await card.click();
+    await expect(page.getByRole('heading', { name: 'Anime Três' })).toBeVisible();
+    await expect(copy).toHaveCount(0);
+  });
+
   test('as fileiras vêm do manifesto, na ordem dele; o anime entra como série e os especiais viram "Especiais"', async ({ browser }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const rows = await mockCatalog(page);

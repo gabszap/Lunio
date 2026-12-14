@@ -7,6 +7,7 @@ import { Dot, GhostButton, Hint, IconButton, MenuItem, MenuPanel, Modal, ModalHe
 import { useScreenShare, type ScreenShareValue } from './ScreenShareContext';
 
 export const RoomControlsVisibility = createContext({ dock: true, live: true });
+export const RoomSourceSelection = createContext<(() => void) | null>(null);
 
 const floatingCard = 'bg-lu-surface/90 backdrop-blur-md border border-lu-border shadow-[0_16px_40px_rgba(0,0,0,0.45)]';
 
@@ -223,16 +224,17 @@ const FullscreenButton: React.FC<LiveFullscreenProps> = ({ isFullscreen, onFulls
 
 /** A fonte alternativa fica nos controles da mídia quando a faixa de participantes está fora da tela. */
 export function FullscreenSourceButton({ className }: { className?: string }) {
+  const selectSource = useContext(RoomSourceSelection);
   const s = useScreenShare();
   const canStartWatching = s.canWatch && s.screen?.live && !s.isBroadcaster;
   if (!s.hasRoomMedia || (!s.liveActive && !canStartWatching)) return null;
 
   const label = s.liveFocused ? t('Focar vídeo da sala') : s.liveActive ? t('Focar transmissão') : t('Assistir transmissão');
   return (
-    <IconButton label={label} size={36} className={className} onClick={() => {
+    <IconButton label={label} size={36} className={className} onClick={selectSource ?? (() => {
       if (s.liveActive) s.focusStage(s.liveFocused ? 'video' : 'live');
       else s.watch();
-    }}>
+    })}>
       {s.liveFocused ? <Film size={18} aria-hidden="true" /> : <MonitorPlay size={18} aria-hidden="true" />}
     </IconButton>
   );

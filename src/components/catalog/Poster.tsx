@@ -24,13 +24,14 @@ export const gradientFor = (id: string) => {
 
 // ───────────────────────── Pôster ─────────────────────────
 
-export const Poster: React.FC<{ item: CatalogItem; className?: string; iconSize?: number }> = ({ item, className, iconSize = 32 }) => {
+export const Poster: React.FC<{ item: CatalogItem; className?: string; iconSize?: number; motionRole?: 'card' | 'detail' }> = ({ item, className, iconSize = 32, motionRole }) => {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     setFailed(false);
   }, [item.poster]);
   return (
     <span
+      data-catalog-poster={motionRole}
       className={cx('relative flex-none rounded-xl border border-lu-border overflow-hidden flex items-center justify-center text-lu-text/35', className)}
       style={{ background: gradientFor(item.id) }}
     >
@@ -70,11 +71,12 @@ export const PosterCard: React.FC<{
 }> = ({ item, onOpen, showType, fluid, progress }) => (
   <button
     type="button"
+    data-catalog-card
     onClick={() => onOpen(item)}
     className={cx('group flex flex-col items-start gap-2 text-left rounded-xl flex-none transition-transform duration-150 active:scale-[0.97]', fluid ? 'w-full' : 'w-[128px] sm:w-[152px]')}
   >
     <span className="relative block w-full">
-      <Poster item={item} className="w-full aspect-[2/3] transition-[transform,border-color,box-shadow] duration-200 group-hover:-translate-y-1 group-hover:border-lu-accent/40 group-hover:shadow-[0_12px_28px_rgba(0,0,0,0.45)]" />
+      <Poster item={item} motionRole="card" className="w-full aspect-[2/3] transition-[transform,border-color,box-shadow] duration-200 group-hover:-translate-y-1 group-hover:border-lu-accent/40 group-hover:shadow-[0_12px_28px_rgba(0,0,0,0.45)]" />
       <WatchProgressBar progress={progress} />
     </span>
     <span className="flex flex-col min-w-0 w-full">

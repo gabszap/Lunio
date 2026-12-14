@@ -4,6 +4,7 @@ import { t } from '../../lib/i18n';
 import { syncManager } from '../../lib/sync';
 import type { PlaylistItem } from '../../types/sync';
 import { IconButton, cx } from '../ui';
+import { MotionLayout, useFlip } from '../motion';
 
 /** Espaço entre os itens da lista (gap-2); entra na distância que os vizinhos andam durante o arraste. */
 const ITEM_GAP = 8;
@@ -28,6 +29,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({ onPlayItem }) => {
   const isHost = syncManager.isRoomHost();
   const myId = syncManager.getUser().id;
   const listRef = useRef<HTMLOListElement>(null);
+  const flip = useFlip();
   const [drag, setDrag] = useState<DragState | null>(null);
   // Posições dos itens (em coordenadas do conteúdo da lista, para valer também com a lista rolada) medidas ao pegar.
   // `state` é a cópia viva do arraste: o React atrasa a renderização dos pointermove, e o pointerup precisa do valor mais novo.
@@ -46,6 +48,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({ onPlayItem }) => {
     // Sem isso o mouse começa a selecionar texto da página enquanto arrasta
     e.preventDefault();
     const els = Array.from(list.children) as HTMLElement[];
+    flip?.Flip.killFlipsOf(els, true);
     const tops = els.map((el) => el.offsetTop);
     const heights = els.map((el) => el.offsetHeight);
     const state: DragState = { id: item.id, from: index, over: index, dy: 0, shift: heights[index] + ITEM_GAP };
@@ -113,7 +116,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({ onPlayItem }) => {
     return 0;
   };
 
-  return (
+  const queue = (
     <section aria-label={t('Fila de vídeos')} className="flex-1 min-h-0 flex flex-col">
       {playlist.length === 0 ? (
         <div className="flex-1 px-5 py-6 flex flex-col items-center justify-center text-center gap-2 text-lu-muted">
@@ -179,5 +182,15 @@ export const QueueTab: React.FC<QueueTabProps> = ({ onPlayItem }) => {
         </ol>
       )}
     </section>
+  );
+  return (
+    <MotionLayout
+      engine={flip}
+      layoutKey={JSON.stringify(playlist.map((item) => item.id))}
+      elements={() => Array.from(listRef.current?.querySelectorAll<HTMLElement>(':scope > li') ?? [])}
+      disabled={dragging}
+    >
+      {queue}
+    </MotionLayout>
   );
 };

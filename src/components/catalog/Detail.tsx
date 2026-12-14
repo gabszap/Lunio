@@ -272,7 +272,7 @@ export const Detail: React.FC<DetailProps> = ({ item, continueEntry, initialSeas
             <span>{backLabel ?? t('Catálogo')}</span>
           </TextButton>
           <div className="flex flex-col sm:flex-row gap-6 sm:gap-10 mt-4 sm:items-end">
-            <Poster item={{ ...data, poster: activePoster }} iconSize={48} className="w-[160px] sm:w-[240px] aspect-[2/3]" />
+            <Poster item={{ ...data, poster: activePoster }} motionRole="detail" iconSize={48} className="w-[160px] sm:w-[240px] aspect-[2/3]" />
             <div className="flex-1 min-w-0 flex flex-col gap-3.5 sm:pb-2">
               <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-lu-tint text-lu-accent text-[12px] font-semibold self-start">
                 {isSeries ? <Tv size={14} /> : <Film size={14} />}

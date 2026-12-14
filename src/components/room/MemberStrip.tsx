@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { ChevronDown, ChevronUp, Crown } from 'lucide-react';
 import type { RoomMember, RoomState } from '../../types/sync';
 import { t } from '../../lib/i18n';
 import { Dot, cx } from '../ui';
+import { MotionLayout, useFlip } from '../motion';
 import { RoomAvatar, memberCardTint, memberSyncMeta, sortRoomMembers } from './memberUtils';
 
 interface MemberStripProps {
@@ -29,52 +30,46 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
   sourceTile,
 }) => {
   const ordered = sortRoomMembers(members, currentUserId);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const flip = useFlip();
   if (ordered.length === 0 && !sourceTile) return null;
 
-  if (collapsed && onToggleCollapse && !sourceTile) {
-    return (
-      <div className="room-members relative group/restore flex-none h-3 -my-1 [@media(hover:none)]:h-7 [@media(hover:none)]:my-0 flex items-center justify-center z-20">
+  const compact = collapsed && !sourceTile;
+  const toggleLabel = collapsed ? t('Mostrar participantes ({n})', { n: ordered.length }) : t('Ocultar participantes');
+  const strip = (
+    <div className={cx('room-members relative group/strip flex-none', compact && 'z-20')}>
+      {compact && (
         <span
           aria-hidden="true"
-          className="w-10 h-1 rounded-full bg-white/15 transition-opacity duration-150 group-hover/restore:opacity-0 [@media(hover:none)]:hidden"
+          className="absolute left-1/2 top-1.5 -translate-x-1/2 w-10 h-1 rounded-full bg-white/15 transition-opacity duration-150 group-hover/strip:opacity-0 [@media(hover:none)]:hidden"
         />
-        <button
-          id="btn-toggle-member-strip"
-          type="button"
-          onClick={onToggleCollapse}
-          aria-expanded={false}
-          aria-label={t('Mostrar participantes ({n})', { n: ordered.length })}
-          className="absolute left-1/2 -translate-x-1/2 inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-lu-elevated/95 border border-lu-border-strong text-[11px] font-medium text-lu-muted hover:text-lu-text shadow-md opacity-0 [@media(hover:none)]:opacity-100 group-hover/restore:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 whitespace-nowrap"
-        >
-          <ChevronUp size={13} aria-hidden="true" />
-          <span>{t('Mostrar participantes ({n})', { n: ordered.length })}</span>
-        </button>
-      </div>
-    );
-  }
-
-  const toggleLabel = collapsed ? t('Mostrar participantes ({n})', { n: ordered.length }) : t('Ocultar participantes');
-  return (
-    <div className="room-members relative group/strip flex-none">
+      )}
       {onToggleCollapse && (
         <button
           id="btn-toggle-member-strip"
           type="button"
           onClick={onToggleCollapse}
           aria-expanded={!collapsed}
-          aria-controls="room-member-strip"
+          aria-controls={compact ? undefined : 'room-member-strip'}
           aria-label={toggleLabel}
           title={toggleLabel}
-          className="absolute -top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-lu-elevated/95 border border-lu-border-strong text-[11px] font-medium text-lu-muted hover:text-lu-text shadow-md opacity-0 [@media(hover:none)]:opacity-100 group-hover/strip:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 whitespace-nowrap"
+          className={cx(
+            'absolute left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-lu-elevated/95 border border-lu-border-strong text-[11px] font-medium text-lu-muted hover:text-lu-text shadow-md opacity-0 [@media(hover:none)]:opacity-100 group-hover/strip:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 whitespace-nowrap',
+            compact ? 'top-1/2 -translate-y-1/2' : '-top-3'
+          )}
         >
           {collapsed ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
           <span>{toggleLabel}</span>
         </button>
       )}
       <div
-        id="room-member-strip"
+        ref={stripRef}
+        id={compact ? undefined : 'room-member-strip'}
         aria-label={t('Participantes')}
-        className="h-[96px] flex items-stretch gap-2.5 overflow-x-auto no-scrollbar py-0.5"
+        className={cx(
+          'flex items-stretch gap-2.5 overflow-x-auto no-scrollbar py-0.5 transition-[height] duration-300 ease-out motion-reduce:transition-none',
+          compact ? 'h-3 [@media(hover:none)]:h-7' : collapsed ? 'h-[58px]' : 'h-[96px]'
+        )}
       >
       {!collapsed && ordered.map((member) => {
         const syncMeta = memberSyncMeta(member, roomState);
@@ -126,5 +121,14 @@ export const MemberStrip: React.FC<MemberStripProps> = ({
       {sourceTile}
       </div>
     </div>
+  );
+  return (
+    <MotionLayout
+      engine={flip}
+      layoutKey={JSON.stringify([collapsed, Boolean(sourceTile), ordered.map((member) => member.id)])}
+      elements={() => Array.from(stripRef.current?.querySelectorAll<HTMLElement>(':scope > button') ?? [])}
+    >
+      {strip}
+    </MotionLayout>
   );
 };
