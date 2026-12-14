@@ -60,7 +60,7 @@ describe('POST /api/screen/token', () => {
   });
 
   it('o Host da transmissão recebe o token de publicar', async () => {
-    msg(host, { type: 'screen:start', quality: '1080p60' });
+    msg(host, { type: 'screen:start', quality: '1080p60', captureId: '94ca9025-d329-422a-a15d-2d4cdf8051ec' });
     const res = await ask(host.token);
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
@@ -71,7 +71,7 @@ describe('POST /api/screen/token', () => {
   });
 
   it('o espectador só recebe depois de ao vivo, e só o token de assistir', async () => {
-    msg(host, { type: 'screen:start', quality: '720p30' });
+    msg(host, { type: 'screen:start', quality: '720p30', captureId: '94ca9025-d329-422a-a15d-2d4cdf8051ec' });
     const early = await ask(guest.token);
     expect(early.status).toBe(409);
     expect(((await early.json()) as any).code).toBe('screen_not_live');
@@ -85,7 +85,7 @@ describe('POST /api/screen/token', () => {
   });
 
   it('banido depois de pegar o token de sala perde o acesso (401)', async () => {
-    msg(host, { type: 'screen:start', quality: '720p30' });
+    msg(host, { type: 'screen:start', quality: '720p30', captureId: '94ca9025-d329-422a-a15d-2d4cdf8051ec' });
     msg(host, { type: 'screen:live' });
     expect((await ask(guest.token)).status).toBe(200);
     msg(host, { type: 'room:ban', targetUserId: 'guest' });
@@ -93,7 +93,7 @@ describe('POST /api/screen/token', () => {
   });
 
   it('não escreve o corpo da resposta no console', async () => {
-    msg(host, { type: 'screen:start', quality: '720p30' });
+    msg(host, { type: 'screen:start', quality: '720p30', captureId: '94ca9025-d329-422a-a15d-2d4cdf8051ec' });
     const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'info')];
     await ask(host.token);
     expect(JSON.stringify(logs.flatMap((l) => l.mock.calls))).not.toMatch(/TOKPUB|TOKSUB/);

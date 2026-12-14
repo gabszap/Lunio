@@ -193,10 +193,16 @@ describe('configurações da sala (nome, pública/privada, senha) e persistênci
     expect(bannedRetry.last('error')).toMatchObject({ code: 'banned' });
 
     // Membro existente e Host com accessToken válido reconectam normalmente
+    vi.useFakeTimers();
     rm.handleLeave(asWs(member));
+    vi.advanceTimersByTime(10_000); // navegador suspenso em segundo plano
     const memberReconnect = await connect('LOCK_PUB', 'm1', 'Membro', { accessToken: memberToken });
     expect(memberReconnect.last('error')).toBeUndefined();
-    expect(memberReconnect.last('room:state')?.state.locked).toBe(true);
+    expect(memberReconnect.last('room:state')).toMatchObject({
+      assignedUserId: 'm1',
+      state: { locked: true, hostId: 'h' },
+    });
+    vi.useRealTimers();
 
     const hostTab = await connect('LOCK_PUB', 'h', 'Host', { accessToken: pubHostToken });
     expect(hostTab.last('error')).toBeUndefined();
