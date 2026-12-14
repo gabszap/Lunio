@@ -140,6 +140,20 @@ describe('pedidos (requests) e regra da fila', () => {
     expect(parsed?.playlist.map((item) => item.catalogEpisode)).toEqual([catalogEpisode, undefined]);
   });
 
+  it('mantém a identidade pública do vídeo do catálogo no estado restaurado da sala', () => {
+    const host = connect('CATREF', 'h', 'Host');
+    const catalog = { type: 'series', id: 'tt2', name: 'Série Dois', episode: { videoId: 'tt2:1:3.5', season: 1, episode: 3.5 } };
+    send(host, {
+      type: 'media:set',
+      media: { url: 'https://exemplo.test/ep.mkv', title: 'Especial', duration: 120, catalog: { ...catalog, source: 'extra' } },
+    });
+
+    const room = stateOf('CATREF');
+    expect(room.media?.catalog).toEqual(catalog);
+    const parsed = parsePersistedRoom({ ...room, v: 1, savedAt: Date.now(), bans: [] });
+    expect(parsed?.media?.catalog).toEqual(catalog);
+  });
+
   it('confirma a inclusão ao remetente e preserva o episódio fracionário e seu título completo', () => {
     const host = connect('REQACK', 'h', 'Host');
     const guest = connect('REQACK', 'g', 'Gui');
@@ -235,6 +249,11 @@ describe('pedidos (requests) e regra da fila', () => {
         systemEvent: { type: 'request-rejected', host: 'Host', title: r2.title },
       });
     }
+    const history = rm.getOrCreateRoom('REQ4').chatHistory;
+    const restored = parsePersistedRoom({ ...stateOf('REQ4'), v: 1, savedAt: Date.now(), bans: [], chatHistory: history });
+    expect(restored?.chatHistory?.map((message) => message.systemEvent)).toEqual([
+      { type: 'request-rejected', host: 'Host', title: r2.title },
+    ]);
   });
 
   it('só o Host aprova pedido para a fila mantendo autor e link opaco', () => {

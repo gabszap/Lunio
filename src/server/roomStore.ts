@@ -1,6 +1,6 @@
 import { config } from './config';
 import { redisKeys, waitRedisReady, withRedis } from './media/redis';
-import { CATALOG_TITLE_MAX_LENGTH, PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, parseQueuedCatalogEpisode } from '../types/sync';
+import { CATALOG_TITLE_MAX_LENGTH, PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, parseCatalogPlaybackRef, parseQueuedCatalogEpisode } from '../types/sync';
 import type { BannedMember, ChatMessage, PlaylistItem, RoomMedia, RoomVisibility } from '../types/sync';
 
 /**
@@ -115,6 +115,9 @@ export function parsePersistedRoom(raw: unknown): PersistedRoom | null {
       ) {
         continue;
       }
+      const event = c.systemEvent as Record<string, unknown> | undefined;
+      const systemEvent = c.isSystem === true && event?.type === 'request-rejected' && isString(event.host, 128) && isString(event.title, 400)
+        ? { type: 'request-rejected' as const, host: event.host, title: event.title } : undefined;
       chatHistory.push({
         id: c.id,
         userId: c.userId,
@@ -123,6 +126,7 @@ export function parsePersistedRoom(raw: unknown): PersistedRoom | null {
         text: c.text,
         timestamp: c.timestamp,
         isSystem: c.isSystem === true ? true : undefined,
+        ...(systemEvent ? { systemEvent } : {}),
       });
     }
   }
@@ -148,6 +152,7 @@ export function parsePersistedRoom(raw: unknown): PersistedRoom | null {
     if (m.catalogTitle !== undefined && !isString(m.catalogTitle, CATALOG_TITLE_MAX_LENGTH)) {
       media = { ...media, catalogTitle: undefined };
     }
+    if (m.catalog !== undefined) media = { ...media, catalog: parseCatalogPlaybackRef(m.catalog) };
   }
 
   const p = (r.playback ?? {}) as Record<string, unknown>;

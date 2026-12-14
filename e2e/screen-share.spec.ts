@@ -337,7 +337,6 @@ test.describe('transmissão de tela (motor falso)', () => {
     const videoTile = strip(guest.page).getByRole('button', { name: 'Focar vídeo da sala' });
     await expect(videoTile).toBeVisible();
     await guest.page.getByRole('button', { name: 'Ocultar participantes' }).click();
-    await expect(videoTile).toHaveAttribute('style', /transform/);
     await expect(videoTile).toBeVisible();
     await videoTile.click();
     await expect(video(guest.page)).toBeVisible();

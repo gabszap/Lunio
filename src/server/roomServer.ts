@@ -7,7 +7,7 @@ import { issueRoomToken, verifyToken } from './access';
 import { config } from './config';
 import { isOriginAllowed } from './cors';
 import { checkRate, clientIp } from './limits';
-import { CATALOG_TITLE_MAX_LENGTH, PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, parseQueuedCatalogEpisode, playlistUrlKey, type PlaylistAddResult } from '../types/sync';
+import { CATALOG_TITLE_MAX_LENGTH, PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, parseCatalogPlaybackRef, parseQueuedCatalogEpisode, playlistUrlKey, type PlaylistAddResult } from '../types/sync';
 import { warmUpMedia } from './media/resolver';
 import { pruneRoomUploads, uploadIdFromUrl } from './media/uploads';
 import { uploadIndex } from './media/uploadIndex';
@@ -708,8 +708,11 @@ export class RoomManager {
       ...(systemEvent ? { systemEvent } : {}),
     };
 
-    // Transmite notificação ao vivo para os membros conectados (estilo juntos.lol),
-    // sem poluir o histórico persistente de mensagens de conversa
+    if (systemEvent) {
+      room.chatHistory.push(chatMsg);
+      if (room.chatHistory.length > 100) room.chatHistory.shift();
+    }
+    // Avisos efêmeros de presença e reprodução ficam restritos aos membros conectados.
     this.broadcast(room, {
       type: 'chat:message',
       message: chatMsg,
@@ -1766,6 +1769,7 @@ export class RoomManager {
           : undefined;
         const newGeneration = (currentRoom.media?.generation ?? currentRoom.lastMediaGeneration ?? 0) + 1;
         const catalogTitle = typeof msg.media.catalogTitle === 'string' ? msg.media.catalogTitle.trim().slice(0, CATALOG_TITLE_MAX_LENGTH) : '';
+        const catalog = parseCatalogPlaybackRef(msg.media.catalog);
         currentRoom.media = {
           generation: newGeneration,
           url: mediaUrl,
@@ -1773,6 +1777,7 @@ export class RoomManager {
           fingerprint: typeof msg.media.fingerprint === 'string' && FINGERPRINT_RE.test(msg.media.fingerprint) ? msg.media.fingerprint : undefined,
           title: msg.media.title,
           ...(catalogTitle ? { catalogTitle } : {}),
+          ...(catalog ? { catalog } : {}),
           duration: msg.media.duration,
           parsedTorrent: msg.media.parsedTorrent,
           chapters: msg.media.chapters,

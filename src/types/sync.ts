@@ -1,4 +1,4 @@
-import { Chapter, SubtitleTrack, AudioTrackOption } from './media';
+import type { Chapter, SubtitleTrack, AudioTrackOption, CatalogPlaybackRef } from './media';
 import type { RoomScreen, ScreenQualityId } from './screen';
 
 export type MemberPlaybackState = 'waiting' | 'loading' | 'ready' | 'playing' | 'paused' | 'stalled';
@@ -55,6 +55,8 @@ export interface RoomMedia {
   title: string;
   /** Título do episódio para exibição no player. */
   catalogTitle?: string;
+  /** Identidade pública no catálogo, sem URL do stream nem dados do addon. */
+  catalog?: CatalogPlaybackRef;
   duration: number;
   parsedTorrent?: any;
   chapters?: Chapter[];
@@ -92,14 +94,27 @@ export interface QueuedCatalogEpisode {
   episodeTitle?: string;
 }
 
+const catalogText = (text: unknown, max: number): text is string =>
+  typeof text === 'string' && text.trim().length > 0 && text.length <= max;
+const catalogIndex = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
+
+export function parseCatalogPlaybackRef(value: unknown): CatalogPlaybackRef | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { type, id, name, episode } = value as Record<string, unknown>;
+  if (!catalogText(type, 30) || !/^[a-z][a-z0-9._-]*$/i.test(type) || !catalogText(id, 100) || !catalogText(name, 300)) return;
+  if (type === 'movie') return episode === undefined ? { type, id, name } : undefined;
+  if (!episode || typeof episode !== 'object') return;
+  const { videoId, season, episode: episodeNumber } = episode as Record<string, unknown>;
+  if (!catalogText(videoId, 200) || !catalogIndex(season) || !catalogIndex(episodeNumber)) return;
+  return { type, id, name, episode: { videoId, season, episode: episodeNumber } };
+}
+
 export function parseQueuedCatalogEpisode(value: unknown): QueuedCatalogEpisode | undefined {
   if (!value || typeof value !== 'object') return;
   const { seriesId, seriesTitle, seriesType, episodeId, season, episode, episodeTitle } = value as Record<string, unknown>;
-  const present = (text: unknown, max: number): text is string => typeof text === 'string' && text.trim().length > 0 && text.length <= max;
-  const index = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
-  if (!present(seriesId, 200) || !present(seriesTitle, 300) || !present(seriesType, 32) ||
-    !/^[a-z][a-z0-9._-]*$/i.test(seriesType) || !present(episodeId, 200) ||
-    !index(season) || !index(episode)) return;
+  if (!catalogText(seriesId, 200) || !catalogText(seriesTitle, 300) || !catalogText(seriesType, 32) ||
+    !/^[a-z][a-z0-9._-]*$/i.test(seriesType) || !catalogText(episodeId, 200) ||
+    !catalogIndex(season) || !catalogIndex(episode)) return;
   const title = typeof episodeTitle === 'string' ? episodeTitle.trim().slice(0, 300) : '';
   return { seriesId, seriesTitle, seriesType, episodeId, season, episode, ...(title ? { episodeTitle: title } : {}) };
 }

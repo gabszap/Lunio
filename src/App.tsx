@@ -26,9 +26,10 @@ import type { CommitOptions } from './components/home/types';
 import { MediaPayload, SubtitleTrack, CatalogSeriesContext } from './types/media';
 import { CatalogEpisode, catalogEpisodeHeading, episodeTag, fetchMeta, loadActiveSeriesContext, saveActiveSeriesContext } from './lib/catalog';
 import type { PlaylistItem, RoomInitialSettings, RoomMedia } from './types/sync';
+import { parseCatalogPlaybackRef } from './types/sync';
 import { logger } from './lib/logger';
 import { clearLastRoom, saveLastRoom } from './lib/lastRoom';
-import { refFromSeriesContext, refreshPlaybackReference, startPlayback, type CatalogRef } from './lib/continueWatching';
+import { loadContinue, refFromSeriesContext, refreshPlaybackReference, startPlayback, type CatalogRef } from './lib/continueWatching';
 import { episodeReleaseProfile, queuedEpisodeReleaseProfile, releaseDigest, rememberLastUsedRelease, rememberPlayedQueuedRelease, rememberQueuedRelease } from './lib/lastUsedRelease';
 import { describeSourceForLog } from './lib/mediaLog';
 import { shareableFingerprint } from './lib/media';
@@ -65,6 +66,7 @@ function mediaPayloadFromRoom(media: RoomMedia): MediaPayload {
     url: media.url,
     title: media.title,
     catalogTitle: media.catalogTitle,
+    catalog: media.catalog,
     mimeType: 'video/x-matroska',
     chapters: media.chapters ?? [],
     subtitles: media.subtitles ?? [],
@@ -253,6 +255,45 @@ export default function App() {
     saveActiveSeriesContext(ctx);
   }, []);
 
+  const loadSeriesEpisodes = useCallback((context: CatalogSeriesContext) => {
+    if (context.episodes.some((entry) => entry.id === context.currentEpisodeId)) return;
+    void fetchMeta(context.seriesType, context.seriesId).then((meta) => {
+      if (seriesContextRef.current !== context) return;
+      const loaded = { ...context, seriesPoster: meta.poster, episodes: meta.episodes };
+      updateSeriesContext(loaded);
+      refreshPlaybackReference(refFromSeriesContext(loaded));
+    }).catch(() => {});
+  }, [updateSeriesContext]);
+
+  const restoreCatalogPlayback = useCallback((media: RoomMedia) => {
+    const previous = seriesContextRef.current;
+    const { catalog } = media;
+    const savedPoster = catalog ? loadContinue().find((entry) => entry.type === catalog.type && entry.id === catalog.id)?.poster : undefined;
+    const episode = catalog?.episode;
+    let context: CatalogSeriesContext | null = null;
+    if (catalog && episode) {
+      const known = previous?.seriesId === catalog.id && previous.seriesType === catalog.type ? previous : null;
+      context = {
+        seriesId: catalog.id,
+        seriesTitle: catalog.name,
+        seriesType: catalog.type,
+        seriesPoster: known?.seriesPoster ?? savedPoster,
+        currentEpisodeId: episode.videoId,
+        season: episode.season,
+        episode: episode.episode,
+        episodes: known?.episodes ?? [],
+        releaseProfile: known?.currentEpisodeId === episode.videoId ? known.releaseProfile : undefined,
+      };
+    } else if (!catalog && previous && media.title === catalogEpisodeHeading(previous.seriesTitle, previous.season, previous.episode)) {
+      context = previous;
+    }
+    const ref = context ? refFromSeriesContext(context) : catalog ? { ...catalog, poster: savedPoster } : null;
+    updateSeriesContext(context);
+    startPlayback(ref, { resume: false });
+    if (context) loadSeriesEpisodes(context);
+    return catalog ?? parseCatalogPlaybackRef(ref);
+  }, [loadSeriesEpisodes, updateSeriesContext]);
+
   /** Sai da sala de verdade: desconecta, limpa /room/:code, descarrega o vídeo e volta para a tela inicial. */
   const leaveToHome = useCallback(() => {
     initialRoomPendingRef.current = false;
@@ -361,7 +402,9 @@ export default function App() {
       // O listener de mídia só cobre espectadores, porque assume que o Host já está com o vídeo aberto.
       if (room?.media?.url && !currentUrlRef.current) {
         logger.info(`[Sala] Retomando o vídeo da sala: "${room.media.title}"`);
-        replaceCurrentPayload(mediaPayloadFromRoom(room.media));
+        const payload = mediaPayloadFromRoom(room.media);
+        if (syncManager.isRoomHost()) payload.catalog = restoreCatalogPlayback(room.media);
+        replaceCurrentPayload(payload);
       }
     });
 
@@ -456,7 +499,7 @@ export default function App() {
       unsubChat();
       unsubError();
     };
-  }, [isCurrentSubtitleTarget, replaceCurrentPayload, setSubtitleModal]);
+  }, [isCurrentSubtitleTarget, replaceCurrentPayload, restoreCatalogPlayback, setSubtitleModal]);
 
   /** Garante uma sala em que você é o Host e devolve o código. */
   const ensureRoom = useCallback((initialSettings?: RoomInitialSettings): string => {
@@ -477,6 +520,7 @@ export default function App() {
       url: payload.url,
       title: payload.title,
       catalogTitle: payload.catalogTitle,
+      catalog: payload.catalog,
       duration: 0,
       chapters: payload.chapters,
       subtitles: payload.subtitles,
@@ -501,6 +545,7 @@ export default function App() {
     const merged: MediaPayload = {
       ...payload,
       catalogTitle: context ? headingFromSeries(context) : undefined,
+      catalog: parseCatalogPlaybackRef(options.continueRef),
       subtitles: [...(payload.subtitles || []), ...pendingSubtitles],
     };
     setPendingSubtitles([]);
@@ -634,18 +679,12 @@ export default function App() {
       const playbackRef = context ? refFromSeriesContext(context) : null;
       startPlayback(playbackRef, { resume: false });
       if (takeFromQueue && playbackRef) void rememberPlayedQueuedRelease(playbackRef, item.id);
+      payload.catalog = parseCatalogPlaybackRef(playbackRef);
       replaceCurrentPayload(payload);
       emitCurrentMedia(payload);
-      if (context && !context.episodes.some((entry) => entry.id === context.currentEpisodeId)) {
-        void fetchMeta(context.seriesType, context.seriesId).then((meta) => {
-          if (seriesContextRef.current !== context) return;
-          const loaded = { ...context, seriesPoster: meta.poster, episodes: meta.episodes };
-          updateSeriesContext(loaded);
-          refreshPlaybackReference(refFromSeriesContext(loaded));
-        }).catch(() => {});
-      }
+      if (context) loadSeriesEpisodes(context);
     },
-    [replaceCurrentPayload, updateSeriesContext]
+    [loadSeriesEpisodes, replaceCurrentPayload, updateSeriesContext]
   );
 
   const playPlaylistItem = useCallback((item: PlaylistItem) => loadQueuedItem(item, true), [loadQueuedItem]);
@@ -836,6 +875,7 @@ export default function App() {
                 source={{ src: currentPayload.url, type: currentPayload.mimeType, fingerprint: currentPayload.fingerprint }}
                 title={currentPayload.title}
                 catalogTitle={catalogTitle}
+                catalog={currentPayload.catalog}
                 chapters={currentPayload.chapters}
                 subtitles={currentPayload.subtitles}
                 audioTracks={currentPayload.audioTracks}

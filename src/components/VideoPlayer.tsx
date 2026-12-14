@@ -10,7 +10,7 @@ import {
 import '@vidstack/react/player/styles/base.css';
 
 import { Play, X } from 'lucide-react';
-import { MediaSource, Chapter, SubtitleTrack, AudioTrackOption, VideoInfo, CatalogSeriesContext } from '../types/media';
+import { MediaSource, Chapter, SubtitleTrack, AudioTrackOption, VideoInfo, CatalogSeriesContext, CatalogPlaybackRef } from '../types/media';
 import { episodeTag, type CatalogEpisode } from '../lib/catalog';
 import type { StreamOption } from '../lib/streams';
 import { PlayerControls } from './PlayerControls';
@@ -65,6 +65,7 @@ interface VideoPlayerProps {
   source: MediaSource;
   title?: string;
   catalogTitle?: string;
+  catalog?: CatalogPlaybackRef;
   chapters?: Chapter[];
   subtitles?: SubtitleTrack[];
   audioTracks?: AudioTrackOption[];
@@ -111,7 +112,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ fullscreenSidebar, ...
         ? 'fixed inset-0 z-50 w-screen h-screen max-w-none max-h-none window-fullscreen bg-black overflow-hidden'
         : 'relative w-full h-full min-h-0 overflow-hidden'}
     >
-      <VideoPlayback key={playbackProps.source.src} {...playbackProps} fullscreen={fullscreen} />
+      <VideoPlayback key={JSON.stringify([playbackProps.source.src, playbackProps.catalog?.episode?.videoId])} {...playbackProps} fullscreen={fullscreen} />
       <ScreenStage isFullscreen={isFullscreen} onFullscreenToggle={handleFullscreenToggle} />
       {/* A moldura pinta os cantos sem recortar o vídeo com ASS no Chromium. */}
       {(hasSource || liveActive) && !isFullscreen && <RoundedCornersFrame />}
@@ -131,6 +132,7 @@ const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof
   source,
   title,
   catalogTitle,
+  catalog,
   chapters: initialChapters = [],
   subtitles: initialSubtitles = [],
   audioTracks: initialAudioTracks = [],
@@ -152,6 +154,7 @@ const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof
   onSelectMember,
   fullscreen,
 }) => {
+  const catalogEpisodeId = catalog?.episode?.videoId;
   const playerRef = useRef<MediaPlayerInstance>(null);
   const mediaProviderRef = useRef<MediaProviderInstance>(null);
   const providerReadyRef = useRef<boolean>(false);
@@ -268,6 +271,7 @@ const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof
     source,
     hasSource,
     title,
+    catalogEpisodeId,
     autoPlay,
     initialChapters,
     initialSubtitles,
@@ -369,6 +373,7 @@ const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof
     playerRef,
     resolvedStreamUrl,
     source,
+    catalogEpisodeId,
     resumePrompt,
     isSwitchingAudioRef,
     audioOffsetRef,
@@ -393,6 +398,8 @@ const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof
     playerRef,
     source,
     title,
+    catalog,
+    catalogTitle: catalogHeading,
     mediaTitle,
     duration,
     currentTime,

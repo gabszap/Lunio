@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { CHAPTERS_URL, FIXTURE_URL, createRoom, joinRoom, newUser, state, submitName, video, waitReady } from './helpers';
+import { getProgressStorageKey } from '../src/components/player/progress';
+import { CHAPTERS_URL, FIXTURE_URL, createRoom, joinRoom, newUser, state, submitName, togglePlay, video, waitReady } from './helpers';
 
 const ADDON_PORT = 3104;
 const MANIFEST_URL = `http://127.0.0.1:${ADDON_PORT}/manifest.json`;
@@ -438,7 +439,31 @@ test.describe('Continuar assistindo', () => {
     await expect(first.getByRole('progressbar')).toHaveCount(0);
     await expect(first.getByText(/min para terminar/)).toHaveCount(0);
     await expect(episodes.getByRole('button', { name: /Segundo/ }).getByTitle('Assistido')).toHaveCount(0);
+
+    // Um registro por URL de versões anteriores também não oferece retomada de episódio assistido.
+    await page.evaluate((key) => localStorage.setItem(key, '110'), getProgressStorageKey(FIXTURE_URL));
+    await playEpisodeOne(page);
+    await expect(page.getByText('Continuar de onde parou?', { exact: true })).toHaveCount(0);
     await page.close();
+  });
+
+  test('o Host recarrega e ainda conclui o episódio do catálogo na mesma sala', async ({ page }) => {
+    await setup(page);
+    await playEpisodeOne(page);
+    await seekAndPlay(page, 40);
+    await expect.poll(async () => (await stored(page))[0]?.position ?? 0).toBeGreaterThanOrEqual(35);
+    await togglePlay(page);
+    await expect.poll(async () => (await state(page)).paused).toBe(true);
+
+    await page.evaluate(() => sessionStorage.removeItem('lunio_active_series_context'));
+    await page.reload();
+    await submitName(page, 'Ana');
+    await waitReady(page);
+    await expect.poll(async () => (await state(page)).t).toBeGreaterThanOrEqual(35);
+    const duration = await video(page).evaluate((v: HTMLVideoElement) => v.duration);
+    await seekAndPlay(page, duration * 0.86);
+    await expect.poll(async () => (await stored(page))[0]?.videoId).toBe('tt2:1:2');
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('lunio_watched_episodes') ?? '[]'))).toContain('tt2:1:1');
   });
 
   test('um vídeo colado (fora do catálogo) não entra na lista', async ({ browser }) => {

@@ -38,6 +38,7 @@ export function useNativeVideoEvents(args: {
   playerRef: RefObject<MediaPlayerInstance | null>;
   resolvedStreamUrl: string;
   source: { src: string };
+  catalogEpisodeId?: string;
   resumePrompt: { time: number; formatted: string } | null;
   isSwitchingAudioRef: MutableRefObject<boolean>;
   audioOffsetRef: MutableRefObject<number>;
@@ -58,7 +59,7 @@ export function useNativeVideoEvents(args: {
   setLiveResolution?: Dispatch<SetStateAction<string | null>>;
 }) {
   const {
-    playerRef, resolvedStreamUrl, source, resumePrompt,
+    playerRef, resolvedStreamUrl, source, catalogEpisodeId, resumePrompt,
     isSwitchingAudioRef, audioOffsetRef, totalDurationRef, isExplicitSeekingRef, pendingSeekRef, lastKnownTimeRef, wasPlayingBeforeSeekRef,
     handleSeekRef, currentChapterRef, normalizedChaptersRef,
     setBuffered, setBufferedRanges, setCurrentTime, setPaused, setIsBuffering, setResumePrompt, setLiveResolution,
@@ -197,7 +198,7 @@ export function useNativeVideoEvents(args: {
       }
 
       // Salvar a posição por URL a cada 5 segundos para retomar links avulsos.
-      if (Math.floor(actualTotalTime) % 5 === 0 && actualTotalTime > 5) {
+      if (!catalogEpisodeId && Math.floor(actualTotalTime) % 5 === 0 && actualTotalTime > 5) {
         try {
           const total = totalDurationRef.current;
           if (total > 0 && actualTotalTime > total * 0.95) localStorage.removeItem(getProgressStorageKey(source.src));

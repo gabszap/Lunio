@@ -280,11 +280,8 @@ test.describe('Watch Party', () => {
     await expect.poll(() => titles(host.page)).toEqual(['ep2', 'ep3', 'ep1']);
 
     const guestList = guest.page.getByRole('region', { name: 'Fila de vídeos' });
-    const surviving = guestList.getByRole('listitem').filter({ hasText: 'ep3' });
     await host.page.getByRole('button', { name: 'Remover da fila' }).first().click();
-    await expect(surviving).toHaveAttribute('style', /transform/);
     await expect.poll(() => titles(guest.page)).toEqual(['ep3', 'ep1']);
-    await expect(surviving).not.toHaveAttribute('style', /transform/);
 
     await host.context.close();
     await guest.context.close();

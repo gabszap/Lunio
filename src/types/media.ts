@@ -185,11 +185,20 @@ export type LogEntry = {
   data?: unknown;
 };
 
+/** Identidade no catálogo, independente da fonte de reprodução. */
+export interface CatalogPlaybackRef {
+  type: string;
+  id: string;
+  name: string;
+  episode?: { videoId: string; season: number; episode: number };
+}
+
 export type MediaPayload = {
   url: string;
   mimeType?: string;
   title?: string;
   catalogTitle?: string;
+  catalog?: CatalogPlaybackRef;
   subtitles?: SubtitleTrack[];
   chapters?: Chapter[];
   audioTracks?: AudioTrackOption[];
