@@ -391,7 +391,10 @@ test.describe('Continuar assistindo', () => {
     const episodeList = page.getByRole('region', { name: 'Episódios' });
     const firstEpisode = episodeList.getByRole('button', { name: /Primeiro/ });
     await expect(firstEpisode.getByRole('progressbar')).toHaveAttribute('aria-valuenow', percent);
-    await expect(episodeList.getByRole('button', { name: /Segundo/ }).getByRole('progressbar')).toHaveCount(0);
+    await expect(firstEpisode.getByText('2 min para terminar', { exact: true })).toBeVisible();
+    const secondEpisode = episodeList.getByRole('button', { name: /Segundo/ });
+    await expect(secondEpisode.getByRole('progressbar')).toHaveCount(0);
+    await expect(secondEpisode.getByText(/min para terminar/)).toHaveCount(0);
     await firstEpisode.click();
     await expect(page.getByText(/Retoma em \d{2}:\d{2}/)).toBeVisible(); // avisa antes de escolher o stream
     const firstRelease = page.getByRole('list', { name: 'Onde assistir' }).getByRole('button').first();
@@ -408,16 +411,15 @@ test.describe('Continuar assistindo', () => {
     await page.close();
   });
 
-  test('terminar o episódio põe o próximo na fileira, sem barra; o X tira o título', async ({ browser }) => {
+  test('passar de 85% marca o episódio como assistido e põe o próximo na fileira', async ({ browser }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await setup(page);
     await playEpisodeOne(page);
     await seekAndPlay(page, 30);
     await expect.poll(async () => (await stored(page))[0]?.position ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(25);
-    // chega a mais de 95% do episódio
     const duration = await video(page).evaluate((v: HTMLVideoElement) => v.duration);
-    await seekAndPlay(page, Math.floor(duration * 0.97));
-    await expect.poll(async () => (await stored(page))[0]?.next ?? false, { timeout: 20_000 }).toBe(true);
+    await seekAndPlay(page, duration * 0.86);
+    await expect.poll(async () => (await stored(page))[0]?.next ?? false, { timeout: 5_000 }).toBe(true);
 
     await page.goto('/catalog');
     const row = page.getByRole('region', { name: 'Continuar assistindo' });
@@ -428,6 +430,14 @@ test.describe('Continuar assistindo', () => {
     await row.getByRole('button', { name: 'Tirar de Continuar assistindo' }).click();
     await expect(page.getByRole('region', { name: 'Continuar assistindo' })).toHaveCount(0);
     expect(await stored(page)).toEqual([]);
+
+    await page.goto('/detail/series/tt2');
+    const episodes = page.getByRole('region', { name: 'Episódios' });
+    const first = episodes.getByRole('button', { name: /Primeiro/ });
+    await expect(first.getByTitle('Assistido')).toBeVisible();
+    await expect(first.getByRole('progressbar')).toHaveCount(0);
+    await expect(first.getByText(/min para terminar/)).toHaveCount(0);
+    await expect(episodes.getByRole('button', { name: /Segundo/ }).getByTitle('Assistido')).toHaveCount(0);
     await page.close();
   });
 

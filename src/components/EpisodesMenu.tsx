@@ -492,7 +492,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                         </span>
                       )}
 
-                      {(isCurrent || isQueued) && (
+                      {(isCurrent || isQueued || watched) && (
                         <span className="absolute inset-0 bg-lu-video/40 flex flex-col items-center justify-center gap-1 pointer-events-none">
                           {isCurrent && (
                             <span className={cx(THUMBNAIL_STATUS, 'px-1.5 py-0.5 text-[10px]')}>

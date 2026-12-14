@@ -5,14 +5,15 @@
  */
 
 import { setPendingStart } from './startTime';
+import { setEpisodesWatched } from './catalog';
 
 const KEY = 'lunio_continue';
 export const CHANGE_EVENT = 'lunio:continue-changed';
 export const MAX_CONTINUE = 20;
 /** Abaixo disto o vídeo mal começou: não vira "continuar". */
 export const MIN_POSITION_S = 20;
-/** Passou disto, o episódio/filme conta como assistido. */
-export const DONE_RATIO = 0.95;
+const EPISODE_DONE_RATIO = 0.85;
+const MOVIE_DONE_RATIO = 0.95;
 /** Entre duas gravações do mesmo vídeo, no mínimo isto de avanço (o player avisa várias vezes por segundo). */
 const WRITE_GAP_S = 4;
 
@@ -158,7 +159,8 @@ export function resumePositionFor(ref: Pick<ContinueRef, 'type' | 'id' | 'episod
   const e = loadContinue().find((x) => sameTitle(x, ref));
   if (!e || e.next || e.position < MIN_POSITION_S) return null;
   if ((ref.episode?.videoId ?? undefined) !== e.videoId) return null;
-  if (e.duration > 0 && e.position / e.duration >= DONE_RATIO) return null;
+  // Registros de episódios da versão anterior ainda podem ser retomados entre 85% e 95%.
+  if (e.duration > 0 && e.position / e.duration >= MOVIE_DONE_RATIO) return null;
   return e.position;
 }
 
@@ -189,11 +191,13 @@ export function refreshPlaybackReference(ref: ContinueRef) {
 /** O player avisa a posição enquanto o vídeo toca; só vale para o que veio do catálogo. */
 export function reportProgress(position: number, duration: number, now = Date.now()) {
   const ref = playing;
-  if (!ref || !Number.isFinite(position) || position < MIN_POSITION_S) return;
+  if (!ref || !Number.isFinite(position)) return;
   const ep = ref.episode;
-  const finished = duration > 0 && position / duration >= DONE_RATIO;
+  const knownDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  const finished = knownDuration > 0 && position / knownDuration >= (ep ? EPISODE_DONE_RATIO : MOVIE_DONE_RATIO);
 
   if (finished) {
+    if (ep) setEpisodesWatched([ep.videoId], true);
     // Terminou: filme (ou último episódio) sai da lista; episódio de série vira o próximo, ainda por começar
     if (ep && ref.next) {
       upsertContinue({
@@ -216,6 +220,7 @@ export function reportProgress(position: number, duration: number, now = Date.no
     return;
   }
 
+  if (position < MIN_POSITION_S) return;
   const key = `${ref.type}/${ref.id}/${ep?.videoId ?? ''}`;
   if (lastWritten.key === key && Math.abs(position - lastWritten.position) < WRITE_GAP_S) return;
   lastWritten = { key, position };
@@ -228,7 +233,7 @@ export function reportProgress(position: number, duration: number, now = Date.no
     season: ep?.season,
     episode: ep?.episode,
     position: Math.floor(position),
-    duration: Math.floor(duration),
+    duration: Math.floor(knownDuration),
     updatedAt: now,
   });
 }

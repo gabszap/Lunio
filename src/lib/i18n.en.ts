@@ -337,6 +337,7 @@ export const EN: Record<string, string> = {
   "Faixas de áudio": "Audio tracks",
   "Falha ao renderizar a faixa de legenda.": "Failed to render the subtitle track.",
   "Falta menos de 1 min": "Less than 1 min left",
+  "{minutes} min para terminar": "{minutes} min left",
   "Faltam cerca de {v1} min": "About {v1} min left",
   "Família": "Family",
   "Fechar": "Close",

@@ -182,6 +182,7 @@ export const Detail: React.FC<DetailProps> = ({ item, continueEntry, initialSeas
   const openEpisode = isSeries && episodeId ? data.episodes.find((e) => e.id === episodeId) : undefined;
   const episodeTitle = openEpisode ? `${data.name} · ${episodeTag(openEpisode.season, openEpisode.episode)}` : data.name;
   const episodeProgress = continueProgress(continueEntry);
+  const remainingSeconds = continueEntry && episodeProgress ? continueEntry.duration - continueEntry.position : 0;
   // "Continuar assistindo": o vídeo abre onde parou ao escolher o stream; avisa antes e deixa recomeçar do início
   const [resumeAt, setResumeAt] = useState<number | null>(null);
   const openEpisodeRef = openEpisode ? { videoId: openEpisode.id, season: openEpisode.season, episode: openEpisode.episode } : undefined;
@@ -415,6 +416,7 @@ export const Detail: React.FC<DetailProps> = ({ item, continueEntry, initialSeas
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {episodes.map((ep) => {
               const watched = isWatched(ep.id);
+              const showProgress = !watched && ep.id === continueEntry?.videoId;
               return (
                 <button
                   key={ep.id}
@@ -439,23 +441,26 @@ export const Detail: React.FC<DetailProps> = ({ item, continueEntry, initialSeas
                         src={ep.thumbnail}
                         alt=""
                         loading="lazy"
-                        className={cx('absolute inset-0 w-full h-full object-cover', watched && 'opacity-85')}
+                        className="absolute inset-0 w-full h-full object-cover"
                         onError={(e) => (e.currentTarget.style.display = 'none')}
                       />
                     )}
                     {watched && (
-                      <span
-                        title={t('Assistido')}
-                        className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-lu-bg/95 border border-lu-accent/60 text-lu-accent text-[12px] font-semibold shadow-lg backdrop-blur-sm"
-                      >
-                        <Check size={14} strokeWidth={2.5} />
-                        <span>{t('Assistido')}</span>
-                      </span>
+                      <>
+                        <span aria-hidden="true" className="absolute inset-0 bg-black/50" />
+                        <span
+                          title={t('Assistido')}
+                          className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-lu-bg/95 border border-lu-accent/60 text-lu-accent text-[12px] font-semibold shadow-lg backdrop-blur-sm"
+                        >
+                          <Check size={14} strokeWidth={2.5} />
+                          <span>{t('Assistido')}</span>
+                        </span>
+                      </>
                     )}
                     <span className="relative opacity-0 group-hover:opacity-100 transition-opacity w-10 h-10 rounded-full bg-lu-video/70 flex items-center justify-center">
                       <Play size={18} />
                     </span>
-                    {ep.id === continueEntry?.videoId && <WatchProgressBar progress={episodeProgress} />}
+                    {showProgress && <WatchProgressBar progress={episodeProgress} />}
                   </span>
                   <span className="flex flex-col gap-1 min-w-0">
                     <span className="text-[14px] font-semibold">
@@ -476,6 +481,16 @@ export const Detail: React.FC<DetailProps> = ({ item, continueEntry, initialSeas
                         <>
                           <span aria-hidden="true">·</span>
                           <span>{new Date(ep.released).toLocaleDateString('pt-BR')}</span>
+                        </>
+                      )}
+                      {showProgress && remainingSeconds > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-medium text-lu-accent">
+                            {remainingSeconds < 60
+                              ? t('Falta menos de 1 min')
+                              : t('{minutes} min para terminar', { minutes: Math.ceil(remainingSeconds / 60) })}
+                          </span>
                         </>
                       )}
                     </span>

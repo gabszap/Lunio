@@ -191,15 +191,18 @@ export function useNativeVideoEvents(args: {
         }
       }
 
-      // Salvar progresso a cada 5 segundos; perto do fim o episódio conta como assistido e não sugere retomar
+      // O progresso por título limita as gravações internamente e detecta a conclusão em qualquer timeupdate válido.
+      if (!videoEl.seeking && !(isSwitchingAudioRef.current && isExplicitSeekingRef.current)) {
+        reportProgress(actualTotalTime, totalDurationRef.current);
+      }
+
+      // Salvar a posição por URL a cada 5 segundos para retomar links avulsos.
       if (Math.floor(actualTotalTime) % 5 === 0 && actualTotalTime > 5) {
         try {
           const total = totalDurationRef.current;
           if (total > 0 && actualTotalTime > total * 0.95) localStorage.removeItem(getProgressStorageKey(source.src));
           else localStorage.setItem(getProgressStorageKey(source.src), actualTotalTime.toString());
         } catch {}
-        // O que veio do catálogo também vira "continuar assistindo" (por título e episódio, sem o link)
-        reportProgress(actualTotalTime, totalDurationRef.current);
       }
 
       // Checar transição de capítulo usando a ref mais recente (sem closure defasada nem spam)
