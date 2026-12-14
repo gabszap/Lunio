@@ -324,7 +324,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
       }}
     >
       {navigation && targetEpisode && (
-        <div key={targetEpisode.id} ref={sourcesRef} data-episodes-view="sources" inert={!showingSources}
+        <div key={targetEpisode.id} ref={sourcesRef} data-episodes-view="sources" inert={!showingSources} aria-hidden={!showingSources}
           className={cx(EPISODE_VIEW, !showingSources && 'opacity-0')}>
           <EpisodesHeader
             title={`${episodeTag(targetEpisode.season, targetEpisode.episode)} · ${targetEpisode.title || t('Episódio {v1}', { v1: targetEpisode.episode })}`}
@@ -426,7 +426,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
           )}
         </div>
       )}
-      <div ref={listRef} data-episodes-view="list" inert={showingSources}
+      <div ref={listRef} data-episodes-view="list" inert={showingSources} aria-hidden={showingSources}
         className={cx(EPISODE_VIEW, showingSources && 'opacity-0')}>
           <EpisodesHeader title={t('Episódios')} subtitle={seriesContext.seriesTitle} onClose={onClose} />
           {queueFeedback && !queueFeedback.error && (
