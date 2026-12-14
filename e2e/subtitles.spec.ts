@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { FIXTURE_URL, SUBTITLES_URL, createEmptyRoom, createRoom, joinRoom, newUser, state, togglePlay, waitReady } from './helpers';
+import { FIXTURE_URL, SUBTITLES_URL, createEmptyRoom, createRoom, joinRoom, newUser, revealRoomDock, state, togglePlay, waitReady } from './helpers';
 
 /** Registra os pedidos de legenda e faz o `track` indicado falhar (como um PGS ou uma extração impossível). */
 async function failTracks(page: Page, failing: number[]) {
@@ -162,6 +162,71 @@ test('arquivo de legenda adicionado durante a reprodução entra na lista e é a
     await expect(page.getByRole('menuitemradio', { name: /Arquivo local.srt/, checked: true })).toBeVisible();
   } finally {
     await context.close();
+  }
+});
+
+test('SRT que termina de ler após uma nova geração da mesma URL fica fora do vídeo', async ({ browser }) => {
+  const host = await newUser(browser);
+  const guest = await newUser(browser);
+  const receivedMedia: { url: string; generation: number }[] = [];
+  guest.page.on('websocket', (socket) => socket.on('framereceived', ({ payload }) => {
+    const message = JSON.parse(payload.toString());
+    const media = message.type === 'room:state' ? message.state.media :
+      message.type === 'media:sync' ? message.media : null;
+    if (media) receivedMedia.push(media);
+  }));
+  try {
+    const code = await createRoom(host.page, 'Ana');
+    await joinRoom(guest.page, code, 'Bia');
+    await waitReady(guest.page);
+    const originalMedia = receivedMedia.at(-1)!;
+    await guest.page.evaluate(() => {
+      const originalText = File.prototype.text;
+      File.prototype.text = async function () {
+        const text = await originalText.call(this);
+        if (this.name === 'Legenda atrasada.srt') {
+          await new Promise<void>((resolve) => {
+            document.addEventListener('finish-subtitle-read', () => resolve(), { once: true });
+            document.documentElement.dataset.subtitleReading = 'true';
+          });
+        }
+        return text;
+      };
+    });
+
+    const openSubtitle = async () => {
+      await guest.page.mouse.move(640, 360);
+      await guest.page.locator('#btn-subtitles-toggle').click();
+      await guest.page.getByRole('button', { name: 'Adicionar legenda', exact: true }).click();
+    };
+    const dialog = guest.page.getByRole('dialog', { name: 'Adicionar legenda' });
+    await openSubtitle();
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: 'Legenda atrasada.srt',
+      mimeType: 'application/x-subrip',
+      buffer: Buffer.from('1\n00:00:00,500 --> 00:00:08,000\nLegenda de outro vídeo\n'),
+    });
+    await expect(guest.page.locator('html')).toHaveAttribute('data-subtitle-reading', 'true');
+
+    await revealRoomDock(host.page);
+    await host.page.locator('#btn-dock-choose-media').click({ timeout: 10_000 });
+    await host.page.getByRole('tab', { name: 'Link de stream' }).click();
+    await host.page.getByRole('textbox', { name: 'URL do stream' }).fill(FIXTURE_URL);
+    await host.page.getByRole('button', { name: 'Tocar na sala', exact: true }).click();
+    await expect.poll(() => receivedMedia.at(-1)?.generation).toBeGreaterThan(originalMedia.generation);
+    expect(receivedMedia.at(-1)?.url).toBe(originalMedia.url);
+    await expect(dialog).toBeHidden();
+
+    await openSubtitle();
+    await guest.page.evaluate(async () => {
+      document.dispatchEvent(new Event('finish-subtitle-read'));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    await expect(dialog).toBeVisible();
+    await expect(guest.page.locator('video track[label="Legenda atrasada.srt"]')).toHaveCount(0);
+  } finally {
+    await host.context.close();
+    await guest.context.close();
   }
 });
 

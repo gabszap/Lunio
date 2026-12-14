@@ -23,15 +23,16 @@ import { StreamList } from './StreamList';
 import { type VideoAddon } from '../../lib/addons';
 import type { StreamOption } from '../../lib/streams';
 import type { CatalogSeriesContext } from '../../types/media';
-import { CHANGE_EVENT as CONTINUE_CHANGE_EVENT, removeContinue, resumePositionFor, type CatalogRef } from '../../lib/continueWatching';
+import { CHANGE_EVENT as CONTINUE_CHANGE_EVENT, continueProgress, removeContinue, resumePositionFor, type CatalogRef, type ContinueEntry } from '../../lib/continueWatching';
 import { formatTime } from '../../lib/chapters';
 import { discordManager } from '../../lib/discord';
 import type { WatchIntent } from './types';
-import { Poster, gradientFor } from './Poster';
+import { Poster, WatchProgressBar, gradientFor } from './Poster';
 import { BrandBadge } from './BrandBadge';
 
 interface DetailProps {
   item: CatalogItem;
+  continueEntry?: ContinueEntry;
   initialSeason?: number | null;
   calendarSeasonMalId?: string;
   /** Episódio aberto (o `videos[].id` do meta); o endereço é do CatalogTab. */
@@ -63,7 +64,7 @@ async function fetchMalScoreRetrying(malId: string, cancelled: () => boolean): P
   return null;
 }
 
-export const Detail: React.FC<DetailProps> = ({ item, initialSeason = null, calendarSeasonMalId, episodeId, onEpisodeChange, addons, onOpenAddons, backLabel, onBack, onWatch, onPlayStream }) => {
+export const Detail: React.FC<DetailProps> = ({ item, continueEntry, initialSeason = null, calendarSeasonMalId, episodeId, onEpisodeChange, addons, onOpenAddons, backLabel, onBack, onWatch, onPlayStream }) => {
   const [meta, setMeta] = useState<CatalogMeta | null>(null);
   const [error, setError] = useState(false);
   const [season, setSeason] = useState<number>(initialSeason ?? 1);
@@ -180,6 +181,8 @@ export const Detail: React.FC<DetailProps> = ({ item, initialSeason = null, cale
   // "Onde assistir": filme direto no detalhe; série, no episódio aberto (`/detail/<tipo>/<id>/<videoId>`)
   const openEpisode = isSeries && episodeId ? data.episodes.find((e) => e.id === episodeId) : undefined;
   const episodeTitle = openEpisode ? `${data.name} · ${episodeTag(openEpisode.season, openEpisode.episode)}` : data.name;
+  const episodeProgress = continueProgress(continueEntry);
+  const remainingSeconds = continueEntry && episodeProgress ? continueEntry.duration - continueEntry.position : 0;
   // "Continuar assistindo": o vídeo abre onde parou ao escolher o stream; avisa antes e deixa recomeçar do início
   const [resumeAt, setResumeAt] = useState<number | null>(null);
   const openEpisodeRef = openEpisode ? { videoId: openEpisode.id, season: openEpisode.season, episode: openEpisode.episode } : undefined;
@@ -242,7 +245,7 @@ export const Detail: React.FC<DetailProps> = ({ item, initialSeason = null, cale
     isSeries && seasons.length
       ? `${seasons.filter((s) => s >= 1).length || seasons.length} ${(seasons.filter((s) => s >= 1).length || seasons.length) === 1 ? t('temporada') : t('temporadas')}`
       : data.runtime,
-    data.genres.slice(0, 3).map((g) => t(GENRES_PT[g] || g)).join(', '),
+    data.genres.map((g) => t(GENRES_PT[g] || g)).join(', '),
   ].filter(Boolean);
 
   return (
@@ -413,6 +416,7 @@ export const Detail: React.FC<DetailProps> = ({ item, initialSeason = null, cale
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {episodes.map((ep) => {
               const watched = isWatched(ep.id);
+              const showProgress = !watched && ep.id === continueEntry?.videoId;
               return (
                 <button
                   key={ep.id}
@@ -437,22 +441,26 @@ export const Detail: React.FC<DetailProps> = ({ item, initialSeason = null, cale
                         src={ep.thumbnail}
                         alt=""
                         loading="lazy"
-                        className={cx('absolute inset-0 w-full h-full object-cover', watched && 'opacity-85')}
+                        className="absolute inset-0 w-full h-full object-cover"
                         onError={(e) => (e.currentTarget.style.display = 'none')}
                       />
                     )}
                     {watched && (
-                      <span
-                        title={t('Assistido')}
-                        className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-lu-bg/95 border border-lu-accent/60 text-lu-accent text-[12px] font-semibold shadow-lg backdrop-blur-sm"
-                      >
-                        <Check size={14} strokeWidth={2.5} />
-                        <span>{t('Assistido')}</span>
-                      </span>
+                      <>
+                        <span aria-hidden="true" className="absolute inset-0 bg-black/50" />
+                        <span
+                          title={t('Assistido')}
+                          className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-lu-bg/95 border border-lu-accent/60 text-lu-accent text-[12px] font-semibold shadow-lg backdrop-blur-sm"
+                        >
+                          <Check size={14} strokeWidth={2.5} />
+                          <span>{t('Assistido')}</span>
+                        </span>
+                      </>
                     )}
                     <span className="relative opacity-0 group-hover:opacity-100 transition-opacity w-10 h-10 rounded-full bg-lu-video/70 flex items-center justify-center">
                       <Play size={18} />
                     </span>
+                    {showProgress && <WatchProgressBar progress={episodeProgress} />}
                   </span>
                   <span className="flex flex-col gap-1 min-w-0">
                     <span className="text-[14px] font-semibold">
@@ -473,6 +481,16 @@ export const Detail: React.FC<DetailProps> = ({ item, initialSeason = null, cale
                         <>
                           <span aria-hidden="true">·</span>
                           <span>{new Date(ep.released).toLocaleDateString('pt-BR')}</span>
+                        </>
+                      )}
+                      {showProgress && remainingSeconds > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-medium text-lu-accent">
+                            {remainingSeconds < 60
+                              ? t('Falta menos de 1 min')
+                              : t('{minutes} min para terminar', { minutes: Math.ceil(remainingSeconds / 60) })}
+                          </span>
                         </>
                       )}
                     </span>

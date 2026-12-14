@@ -1,6 +1,6 @@
 import { config } from './config';
 import { redisKeys, waitRedisReady, withRedis } from './media/redis';
-import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS } from '../types/sync';
+import { CATALOG_TITLE_MAX_LENGTH, PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, parseCatalogPlaybackRef, parseQueuedCatalogEpisode } from '../types/sync';
 import type { BannedMember, ChatMessage, PlaylistItem, RoomMedia, RoomVisibility } from '../types/sync';
 
 /**
@@ -78,6 +78,7 @@ export function parsePersistedRoom(raw: unknown): PersistedRoom | null {
       title: i.title,
       mimeType: isString(i.mimeType, 100) ? i.mimeType : undefined,
       fingerprint: isString(i.fingerprint, 320) ? i.fingerprint : undefined,
+      catalogEpisode: parseQueuedCatalogEpisode(i.catalogEpisode),
       addedById: i.addedById,
       addedBy: i.addedBy,
     });
@@ -114,6 +115,9 @@ export function parsePersistedRoom(raw: unknown): PersistedRoom | null {
       ) {
         continue;
       }
+      const event = c.systemEvent as Record<string, unknown> | undefined;
+      const systemEvent = c.isSystem === true && event?.type === 'request-rejected' && isString(event.host, 128) && isString(event.title, 400)
+        ? { type: 'request-rejected' as const, host: event.host, title: event.title } : undefined;
       chatHistory.push({
         id: c.id,
         userId: c.userId,
@@ -122,6 +126,7 @@ export function parsePersistedRoom(raw: unknown): PersistedRoom | null {
         text: c.text,
         timestamp: c.timestamp,
         isSystem: c.isSystem === true ? true : undefined,
+        ...(systemEvent ? { systemEvent } : {}),
       });
     }
   }
@@ -144,6 +149,10 @@ export function parsePersistedRoom(raw: unknown): PersistedRoom | null {
     const m = r.media as Record<string, unknown>;
     if (!isString(m?.url) || !isString(m.title, 400) || typeof m.generation !== 'number' || typeof m.duration !== 'number') return null;
     media = r.media as RoomMedia;
+    if (m.catalogTitle !== undefined && !isString(m.catalogTitle, CATALOG_TITLE_MAX_LENGTH)) {
+      media = { ...media, catalogTitle: undefined };
+    }
+    if (m.catalog !== undefined) media = { ...media, catalog: parseCatalogPlaybackRef(m.catalog) };
   }
 
   const p = (r.playback ?? {}) as Record<string, unknown>;

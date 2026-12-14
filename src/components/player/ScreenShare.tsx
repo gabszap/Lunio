@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { ChevronUp, Eye, EyeOff, Maximize, Minimize, MonitorOff, MonitorUp, Repeat, TriangleAlert, Users, Volume1, Volume2, VolumeX, X } from 'lucide-react';
+import { ChevronUp, Eye, EyeOff, Film, Maximize, Minimize, MonitorOff, MonitorPlay, MonitorUp, Repeat, TriangleAlert, Users, Volume1, Volume2, VolumeX, X } from 'lucide-react';
 import { SCREEN_QUALITIES, screenQuality, type ScreenQualityId } from '../../types/screen';
 import { qualityCost } from '../../lib/screen/quality';
 import { getLang, t } from '../../lib/i18n';
@@ -85,14 +85,22 @@ export const ScreenShareControl: React.FC<{ open: boolean; onOpenChange: (open: 
   const ref = useRef<HTMLDivElement>(null);
   const [choice, setChoice] = useState<ScreenQualityId>(s.lastQuality);
   const close = React.useCallback(() => onOpenChange(false), [onOpenChange]);
-  useDismiss(open && variant !== 'button', close, ref);
+  const menuOpen = open && s.canBroadcast;
+  useDismiss(menuOpen && variant !== 'button', close, ref);
   useEffect(() => setChoice(s.lastQuality), [s.lastQuality]);
+  useEffect(() => {
+    if (open && !s.canBroadcast) close();
+  }, [open, s.canBroadcast, close]);
 
-  if (!s.canBroadcast) return null;
+  const unavailable = variant === 'dock' ? s.broadcastUnavailable : null;
+  if (!s.canBroadcast && !unavailable) return null;
 
   const busy = s.host.status === 'starting' || s.host.status === 'live';
   // O botão abre o menu (onde está o "Parar transmissão"): o nome acessível é sempre o do menu
   const label = t('Transmitir a tela');
+  const reason = unavailable === 'checking' ? t('Verificando a disponibilidade da transmissão…')
+    : unavailable === 'disabled' ? t('A transmissão de tela está desativada neste servidor.')
+      : unavailable === 'unsupported' ? t('A transmissão de tela está indisponível neste navegador.') : undefined;
 
   return (
     <div className="relative" ref={ref}>
@@ -105,11 +113,13 @@ export const ScreenShareControl: React.FC<{ open: boolean; onOpenChange: (open: 
           id="btn-screen-share"
           type="button"
           aria-label={label}
-          title={label}
-          aria-expanded={open}
+          aria-description={reason}
+          title={reason ?? label}
+          aria-expanded={menuOpen}
+          disabled={!s.canBroadcast}
           onClick={() => onOpenChange(!open)}
           className={cx(
-            'inline-flex items-center justify-center gap-2 h-9 px-3 rounded-[9px] text-[13px] font-medium transition-colors whitespace-nowrap flex-none',
+            'inline-flex items-center justify-center gap-2 h-9 px-3 rounded-[9px] text-[13px] font-medium transition-colors whitespace-nowrap flex-none disabled:cursor-not-allowed disabled:opacity-50',
             busy || open ? 'bg-lu-tint text-lu-accent' : 'bg-white/6 text-lu-text hover:bg-white/10'
           )}
         >
@@ -123,7 +133,7 @@ export const ScreenShareControl: React.FC<{ open: boolean; onOpenChange: (open: 
         </GhostButton>
       )}
 
-      {open && (variant === 'icon' || variant === 'dock') && (
+      {menuOpen && (variant === 'icon' || variant === 'dock') && (
         <MenuPanel
           id="screen-share-menu"
           title={t('Transmitir a tela')}
@@ -197,30 +207,36 @@ const LiveBar: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 };
 
-/** Tela cheia do player (o contêiner do vídeo ou da tela de espera). */
-const FullscreenButton: React.FC = () => {
-  const ref = useRef<HTMLButtonElement>(null);
-  const [on, setOn] = useState(false);
-  useEffect(() => {
-    const sync = () => setOn(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', sync);
-    sync();
-    return () => document.removeEventListener('fullscreenchange', sync);
-  }, []);
-  const toggle = () => {
-    if (document.fullscreenElement) {
-      void document.exitFullscreen();
-      return;
-    }
-    const target = ref.current?.closest<HTMLElement>('#video-player-root, #video-player-standby') ?? document.documentElement;
-    void target.requestFullscreen?.();
-  };
+interface LiveFullscreenProps {
+  isFullscreen: boolean;
+  onFullscreenToggle: () => void;
+}
+
+const FullscreenButton: React.FC<LiveFullscreenProps> = ({ isFullscreen, onFullscreenToggle }) => {
+  const label = isFullscreen ? t('Sair da tela cheia (F)') : t('Tela cheia (F)');
   return (
-    <button ref={ref} type="button" aria-label={on ? t('Sair da tela cheia (F)') : t('Tela cheia (F)')} title={on ? t('Sair da tela cheia (F)') : t('Tela cheia (F)')} onClick={toggle} className={cx(barBtn, 'w-10')}>
-      {on ? <Minimize size={18} /> : <Maximize size={18} />}
+    <button type="button" aria-label={label} title={label} onClick={onFullscreenToggle} className={cx(barBtn, 'w-10')}>
+      {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
     </button>
   );
 };
+
+/** A fonte alternativa fica nos controles da mídia quando a faixa de participantes está fora da tela. */
+export function FullscreenSourceButton({ className }: { className?: string }) {
+  const s = useScreenShare();
+  const canStartWatching = s.canWatch && s.screen?.live && !s.isBroadcaster;
+  if (!s.hasRoomMedia || (!s.liveActive && !canStartWatching)) return null;
+
+  const label = s.liveFocused ? t('Focar vídeo da sala') : s.liveActive ? t('Focar transmissão') : t('Assistir transmissão');
+  return (
+    <IconButton label={label} size={36} className={className} onClick={() => {
+      if (s.liveActive) s.focusStage(s.liveFocused ? 'video' : 'live');
+      else s.watch();
+    }}>
+      {s.liveFocused ? <Film size={18} aria-hidden="true" /> : <MonitorPlay size={18} aria-hidden="true" />}
+    </IconButton>
+  );
+}
 
 /** Seletor de qualidade com a transmissão no ar: abre para cima, a escolha vale já. */
 const QualityPicker: React.FC<{ current: ScreenQualityId; onPick: (id: ScreenQualityId) => void }> = ({ current, onPick }) => {
@@ -274,7 +290,7 @@ const ViewersChip: React.FC<{ viewers: Array<{ id: string; username: string }> }
 };
 
 /** Barra do Host enquanto transmite: parar, trocar a tela, qualidade, números, quem assiste, prévia e tela cheia. */
-const HostBar: React.FC<{ s: ScreenShareValue }> = ({ s }) => {
+const HostBar: React.FC<{ s: ScreenShareValue } & LiveFullscreenProps> = ({ s, ...fullscreen }) => {
   const { stats } = s.host;
   const quality = s.screen?.quality ?? s.lastQuality;
   return (
@@ -293,7 +309,8 @@ const HostBar: React.FC<{ s: ScreenShareValue }> = ({ s }) => {
       <QualityPicker current={quality} onPick={(id) => void s.changeQuality(screenQuality(id)!)} />
       {stats && <span className={cx(barInfo, 'lu-host-stats')}>{t('{fps} fps · {mbps} Mbps', { fps: stats.fps, mbps: fmt(stats.mbps) })}</span>}
       <ViewersChip viewers={s.viewers} />
-      <FullscreenButton />
+      {fullscreen.isFullscreen && <FullscreenSourceButton className="!rounded-full" />}
+      <FullscreenButton {...fullscreen} />
     </LiveBar>
   );
 };
@@ -312,7 +329,7 @@ const PreviewToggle: React.FC<{ s: ScreenShareValue }> = ({ s }) => (
 );
 
 /** Barra de quem assiste: volume, qualidade e tela cheia. */
-const ViewerBar: React.FC<{ s: ScreenShareValue }> = ({ s }) => {
+const ViewerBar: React.FC<{ s: ScreenShareValue } & LiveFullscreenProps> = ({ s, ...fullscreen }) => {
   const effective = s.muted ? 0 : s.volume;
   const Icon = effective === 0 ? VolumeX : effective < 0.5 ? Volume1 : Volume2;
   const percent = Math.round(effective * 100);
@@ -341,13 +358,23 @@ const ViewerBar: React.FC<{ s: ScreenShareValue }> = ({ s }) => {
         </div>
       </div>
       {s.screen && <span className={barInfo}>{resolutionLabel(s.screen.quality)}</span>}
-      <FullscreenButton />
+      {fullscreen.isFullscreen && (
+        <>
+          <FullscreenSourceButton className="!rounded-full" />
+          {s.hasRoomMedia && (
+            <IconButton label={t('Parar de assistir')} size={36} className="!rounded-full" onClick={s.stopWatching}>
+              <MonitorOff size={17} aria-hidden="true" />
+            </IconButton>
+          )}
+        </>
+      )}
+      <FullscreenButton {...fullscreen} />
     </LiveBar>
   );
 };
 
 /** O renderizador da live permanece montado mesmo quando a faixa mostra sua miniatura. */
-export const ScreenStage: React.FC<{ onFullscreenToggle: () => void }> = ({ onFullscreenToggle }) => {
+export const ScreenStage: React.FC<LiveFullscreenProps> = (fullscreen) => {
   const s = useScreenShare();
   const { status, error } = s.viewer;
   const hostLive = s.host.status === 'live';
@@ -368,10 +395,10 @@ export const ScreenStage: React.FC<{ onFullscreenToggle: () => void }> = ({ onFu
           id="room-live-canvas"
           ref={s.attachCanvas}
           aria-hidden="true"
-          onDoubleClick={onFullscreenToggle}
+          onDoubleClick={fullscreen.onFullscreenToggle}
           className={cx('absolute inset-0 z-[5] w-full h-full bg-black object-contain', !s.viewing && 'hidden')}
         />
-        {s.viewing && s.liveFocused && <ViewerBar s={s} />}
+        {s.viewing && s.liveFocused && <ViewerBar s={s} {...fullscreen} />}
 
         {preview && s.host.showPreview && <HostPreviewBackdrop stream={preview} />}
         {preview && !s.host.showPreview && s.liveFocused && (
@@ -409,7 +436,7 @@ export const ScreenStage: React.FC<{ onFullscreenToggle: () => void }> = ({ onFu
           </div>
         )}
 
-        {hostLive && s.liveFocused && <HostBar s={s} />}
+        {hostLive && s.liveFocused && <HostBar s={s} {...fullscreen} />}
         {preview && s.host.showPreview && s.liveFocused && <PreviewToggle s={s} />}
       </div>
 

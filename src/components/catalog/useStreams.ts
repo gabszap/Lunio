@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { VideoAddon } from '../../lib/addons';
 import { fetchStreams, sortStreams, type SourceResult, type StreamOption, type StreamTarget } from '../../lib/streams';
 import { detectBrowserSupport } from '../../lib/streamPlayability';
@@ -32,7 +32,7 @@ export function targetKeyOf(target: StreamTarget | null): string {
 
 /** Pede os streams ao trocar de alvo; o resultado de um alvo anterior nunca chega ao estado. */
 export function useStreams(addons: VideoAddon[], target: StreamTarget | null) {
-  const [state, setState] = useState<StreamsState>(IDLE);
+  const [request, setRequest] = useState({ key: '', state: IDLE });
   const [attempt, setAttempt] = useState(0);
   const [lastUsed, setLastUsed] = useState<{ targetKey: string; optionKey: string } | null>(null);
   const addonsRef = useRef(addons);
@@ -43,37 +43,40 @@ export function useStreams(addons: VideoAddon[], target: StreamTarget | null) {
   // Só o conjunto de addons e o alvo reiniciam o pedido, não a identidade dos objetos
   const addonsKey = addons.map((a) => a.id).join('|');
   const targetKey = targetKeyOf(target);
+  const requestKey = JSON.stringify([addonsKey, targetKey, attempt]);
+  const state = request.key === requestKey ? request.state : IDLE;
 
   useEffect(() => {
     const list = addonsRef.current;
     const current = targetRef.current;
     if (!current || list.length === 0) {
-      setState(IDLE);
+      setRequest({ key: requestKey, state: IDLE });
       return;
     }
     const ctrl = new AbortController();
-    setState({ status: 'loading', options: [], failedSources: 0, dropped: 0, pending: list.length });
+    setRequest({ key: requestKey, state: { ...IDLE, status: 'loading', pending: list.length } });
+    const updateState = (update: (state: StreamsState) => StreamsState) => {
+      if (ctrl.signal.aborted) return;
+      setRequest((current) => current.key === requestKey ? { key: requestKey, state: update(current.state) } : current);
+    };
     (async () => {
       const support = await detectBrowserSupport();
       if (ctrl.signal.aborted) return;
       await fetchStreams(list, current, {
         support,
         signal: ctrl.signal,
-        onSource: (r) => {
-          if (!ctrl.signal.aborted) setState((s) => reduceStreams(s, r));
-        },
+        onSource: (r) => updateState((s) => reduceStreams(s, r)),
       });
       // addon que não entende este id não responde: fecha a conta
-      if (!ctrl.signal.aborted) setState((s) => (s.status === 'loading' ? { ...s, status: 'done', pending: 0 } : s));
+      updateState((s) => s.status === 'loading' ? { ...s, status: 'done', pending: 0 } : s);
     })().catch(() => {
       // Falha fora das fontes (suporte do navegador, fetchStreams): sem isso ficaria carregando para sempre
-      if (ctrl.signal.aborted) return;
-      setState((s) =>
+      updateState((s) =>
         s.status === 'loading' ? { ...s, status: 'done', pending: 0, failedSources: Math.max(1, s.failedSources) } : s,
       );
     });
     return () => ctrl.abort();
-  }, [addonsKey, targetKey, attempt]);
+  }, [requestKey]);
 
   useEffect(() => {
     const current = targetRef.current;
@@ -100,8 +103,11 @@ export function useStreams(addons: VideoAddon[], target: StreamTarget | null) {
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const lastUsedKey = lastUsed?.targetKey === targetKey ? lastUsed.optionKey : null;
-  const index = state.options.findIndex((option) => option.key === lastUsedKey);
-  if (index <= 0) return { state, retry, lastUsedKey };
-  const options = [state.options[index], ...state.options.slice(0, index), ...state.options.slice(index + 1)];
-  return { state: { ...state, options }, retry, lastUsedKey };
+  const orderedState = useMemo(() => {
+    const index = state.options.findIndex((option) => option.key === lastUsedKey);
+    if (index <= 0) return state;
+    const options = [state.options[index], ...state.options.slice(0, index), ...state.options.slice(index + 1)];
+    return { ...state, options };
+  }, [state, lastUsedKey]);
+  return { state: orderedState, retry, lastUsedKey };
 }

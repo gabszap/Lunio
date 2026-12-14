@@ -129,7 +129,7 @@ export const QueueTab: React.FC<QueueTabProps> = ({ onPlayItem }) => {
               key={item.id}
               style={drag ? { transform: `translateY(${offsetFor(i)}px)` } : undefined}
               className={cx(
-                'flex items-center gap-2.5 p-2.5 rounded-[12px] border',
+                'flex shrink-0 items-center gap-2 p-2.5 rounded-[12px] border',
                 drag && 'select-none',
                 drag?.id === item.id
                   ? 'relative z-10 bg-lu-elevated border-lu-border-strong shadow-[0_12px_32px_rgba(0,0,0,0.5)]'
@@ -155,22 +155,24 @@ export const QueueTab: React.FC<QueueTabProps> = ({ onPlayItem }) => {
                   <GripVertical size={15} />
                 </IconButton>
               )}
-              <span className="text-[12px] tabular text-lu-muted w-4 flex-none text-center">{i + 1}</span>
+              <span className="w-6 flex-none text-center text-[16px] font-semibold tabular text-lu-text">{i + 1}</span>
               <div className="min-w-0 flex-1">
-                <div className="text-[14px] font-semibold truncate" title={item.title}>
+                <div data-queue-title className="text-[14px] font-semibold leading-snug [overflow-wrap:anywhere]">
                   {item.title}
                 </div>
                 <div className="text-[12px] text-lu-muted truncate">{t('Adicionado por {name}', { name: item.addedBy })}</div>
               </div>
-              {isHost && (
-                <IconButton label={t('Tocar agora')} size={36} onClick={() => onPlayItem(item)}>
-                  <Play size={15} />
-                </IconButton>
-              )}
               {(isHost || item.addedById === myId) && (
-                <IconButton label={t('Remover da fila')} size={36} tone="muted" onClick={() => syncManager.emitPlaylistRemove(item.id)}>
-                  <X size={15} />
-                </IconButton>
+                <div className="flex flex-none items-center">
+                  {isHost && (
+                    <IconButton label={t('Tocar agora')} size={36} onClick={() => onPlayItem(item)}>
+                      <Play size={15} />
+                    </IconButton>
+                  )}
+                  <IconButton label={t('Remover da fila')} size={36} tone="muted" onClick={() => syncManager.emitPlaylistRemove(item.id)}>
+                    <X size={15} />
+                  </IconButton>
+                </div>
               )}
             </li>
           ))}

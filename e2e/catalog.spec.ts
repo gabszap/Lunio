@@ -17,7 +17,8 @@ const ITEMS: Record<string, any[]> = {
   'no-ar': [{ id: 'mal:5114', type: 'anime', name: 'Anime Três', year: '2023' }],
 };
 const META = {
-  id: 'mal:5114', type: 'anime', name: 'Anime Três', year: '2023', genres: ['Action'], description: 'Sinopse do anime.',
+  id: 'mal:5114', type: 'anime', name: 'Anime Três', year: '2023', description: 'Sinopse do anime.',
+  genres: ['Horror', 'Fantasy', 'Drama', 'Comedy', 'Animation', 'Adventure', 'Action', 'Thriller', 'Anime'],
   imdbId: 'tt5607616', imdbRating: '8.3', malId: '5114',
   episodes: [
     { id: 'e11', season: 1, episode: 1, title: 'Primeiro' },
@@ -100,6 +101,17 @@ test.describe('Catálogo (fonte configurada no servidor)', () => {
     await expect(page.getByRole('button', { name: 'Criar sala com um vídeo' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Tentar de novo' })).toBeVisible();
     await page.close();
+  });
+
+  test('o detalhe mostra todos os gêneros da fonte em uma tela estreita', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockCatalog(page);
+    await page.goto('/detail/anime/mal%3A5114');
+
+    const genres = page.getByText('Terror, Fantasia, Drama, Comédia, Animação, Aventura, Ação, Suspense, Anime', { exact: true });
+    await expect(genres).toBeVisible();
+    const bounds = await genres.boundingBox();
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
   });
 
   test('a busca vai para o endereço (?search=), um link com ela abre direto na busca e limpar a tira do endereço', async ({ browser }) => {

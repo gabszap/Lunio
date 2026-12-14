@@ -162,7 +162,7 @@ export const RoomHeader: React.FC<RoomHeaderProps> = ({
               title={t('Copiar código da sala')}
               aria-label={t('Copiar código da sala')}
               className={cx(
-                'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[13px] font-semibold tracking-[0.09em] tabular transition-colors',
+                'inline-flex flex-none items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[13px] font-semibold tracking-[0.09em] tabular transition-colors',
                 copiedCode
                   ? 'bg-lu-success/12 border-lu-success/35 text-lu-success'
                   : 'bg-lu-bg2 border-lu-border text-lu-text hover:bg-lu-surface hover:border-lu-border-strong'
@@ -179,7 +179,7 @@ export const RoomHeader: React.FC<RoomHeaderProps> = ({
       {connected && (
         <span
           aria-label={t('Duração da sala')}
-          className="px-2 py-0.5 rounded-md bg-lu-bg2 border border-lu-border text-[12px] font-medium text-lu-muted tabular flex-none"
+          className="room-header-duration px-2 py-0.5 rounded-md bg-lu-bg2 border border-lu-border text-[12px] font-medium text-lu-muted tabular flex-none"
         >
           {formatRoomDuration(elapsedMs)}
         </span>
@@ -188,8 +188,8 @@ export const RoomHeader: React.FC<RoomHeaderProps> = ({
   );
 
   const rightControls = (
-    <div className="flex items-center justify-end gap-2 min-w-0 w-full sm:w-auto">
-      <div ref={shortcutsRef} className="relative hidden sm:block">
+    <div className="room-header-controls flex items-center justify-end gap-2 min-w-0 w-full sm:w-auto">
+      <div ref={shortcutsRef} className="room-header-shortcuts relative hidden sm:block">
         <IconButton
           id="btn-header-shortcuts"
           label={t('Atalhos do teclado')}
@@ -250,7 +250,7 @@ export const RoomHeader: React.FC<RoomHeaderProps> = ({
       </IconButton>
 
       {connected && (
-        <form onSubmit={handleSubmit} className="relative flex-1 min-w-0 sm:w-[280px] sm:flex-none lg:w-[360px]">
+        <form onSubmit={handleSubmit} className="room-header-link relative flex-1 min-w-0 sm:w-[280px] sm:flex-none lg:w-[360px]">
           <input
             type="text"
             value={urlInput}
@@ -291,16 +291,16 @@ export const RoomHeader: React.FC<RoomHeaderProps> = ({
 
   // Centraliza a pílula da sessão exatamente no meio do cabeçalho (sem pular ao abrir/fechar a barra lateral).
   return (
-    <header className="flex-none relative z-30 flex flex-wrap items-center justify-between gap-2 min-h-11">
+    <header className="room-header flex-none relative z-30 flex flex-wrap items-center justify-between gap-2 min-h-11">
       <div className="flex-none">
         <Logo onClick={onLogoClick} size={28} />
       </div>
 
-      <div className="md:absolute md:left-1/2 md:-translate-x-1/2 md:pointer-events-auto">
+      <div className="room-header-session md:absolute md:left-1/2 md:-translate-x-1/2 md:pointer-events-auto">
         {roomPill}
       </div>
 
-      <div className="w-full sm:w-auto flex-none">{rightControls}</div>
+      <div className="room-header-actions w-full sm:w-auto flex-none">{rightControls}</div>
     </header>
   );
 };

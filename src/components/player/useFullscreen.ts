@@ -3,14 +3,12 @@ import type { MediaPlayerInstance } from '@vidstack/react';
 import { logger } from '../../lib/logger';
 import { subtitleManager } from '../../lib/subtitles';
 
-/** Tela cheia (nativa ou "ocupar a janela" no iframe do Discord), Picture-in-Picture e redimensionamento da legenda ASS. */
+/** Tela cheia nativa ou no iframe do Discord e redimensionamento da legenda ASS. */
 export function useFullscreen(
-  playerRef: RefObject<MediaPlayerInstance | null>,
   containerRef: RefObject<HTMLDivElement | null>,
   onEnterFullscreen?: () => void
 ) {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [isPip, setIsPip] = useState<boolean>(false);
   const onEnterFullscreenRef = useRef(onEnterFullscreen);
   onEnterFullscreenRef.current = onEnterFullscreen;
 
@@ -29,15 +27,6 @@ export function useFullscreen(
       document.body.classList.remove('is-fullscreen');
       document.body.style.overflow = '';
       document.documentElement.style.overflow = '';
-    }
-
-    // Avisa o Vidstack sobre a mudança de fullscreen para que o CSS interno (media-outlet) se ajuste
-    if (playerRef.current?.el) {
-      if (active) {
-        playerRef.current.el.setAttribute('data-fullscreen', '');
-      } else {
-        playerRef.current.el.removeAttribute('data-fullscreen');
-      }
     }
 
     // Dispara evento de redimensionamento para sincronizar layout e canvas
@@ -82,29 +71,10 @@ export function useFullscreen(
     }
   };
 
-  const handlePipToggle = async () => {
-    const videoEl = playerRef.current?.el?.querySelector('video');
-    if (!videoEl) return;
-
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-        setIsPip(false);
-        logger.action('[Player] Picture-in-Picture desligado');
-      } else if (typeof videoEl.requestPictureInPicture === 'function') {
-        await videoEl.requestPictureInPicture();
-        setIsPip(true);
-        logger.action('[Player] Picture-in-Picture ligado');
-      }
-    } catch (err) {
-      logger.warn('[Player] Erro no Picture-in-Picture:', err);
-    }
-  };
-
   // Fullscreen change listener
   useEffect(() => {
     const handleFsChange = () => {
-      const isFs = !!document.fullscreenElement;
+      const isFs = containerRef.current !== null && document.fullscreenElement === containerRef.current;
       triggerFullscreenVisuals(isFs);
     };
     document.addEventListener('fullscreenchange', handleFsChange);
@@ -140,5 +110,30 @@ export function useFullscreen(
     };
   }, []);
 
-  return { isFullscreen, isPip, triggerFullscreenVisuals, handleFullscreenToggle, handlePipToggle };
+  return { isFullscreen, triggerFullscreenVisuals, handleFullscreenToggle };
+}
+
+export function usePictureInPicture(playerRef: RefObject<MediaPlayerInstance | null>) {
+  const [isPip, setIsPip] = useState(false);
+
+  const handlePipToggle = async () => {
+    const videoEl = playerRef.current?.el?.querySelector('video');
+    if (!videoEl) return;
+
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        setIsPip(false);
+        logger.action('[Player] Picture-in-Picture desligado');
+      } else if (typeof videoEl.requestPictureInPicture === 'function') {
+        await videoEl.requestPictureInPicture();
+        setIsPip(true);
+        logger.action('[Player] Picture-in-Picture ligado');
+      }
+    } catch (err) {
+      logger.warn('[Player] Erro no Picture-in-Picture:', err);
+    }
+  };
+
+  return { isPip, handlePipToggle };
 }

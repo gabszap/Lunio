@@ -18,6 +18,7 @@ import {
 import { Chapter, SubtitleTrack, AudioTrackOption, CatalogSeriesContext, VideoInfo } from '../types/media';
 import { normalizeAudioCodec } from '../lib/audioSupport';
 import { formatBitrate } from './player/VideoStatsOverlay';
+import { FullscreenSourceButton } from './player/ScreenShare';
 import type { CatalogEpisode } from '../lib/catalog';
 import type { StreamOption } from '../lib/streams';
 import { formatTime } from '../lib/chapters';
@@ -46,6 +47,7 @@ import {
 
 interface PlayerControlsProps {
   title?: string;
+  catalogTitle?: string;
   paused: boolean;
   currentTime: number;
   duration: number;
@@ -106,6 +108,8 @@ interface PlayerControlsProps {
   onAddSubtitle?: () => void;
   seriesContext?: CatalogSeriesContext | null;
   onSelectEpisodeStream?: (episode: CatalogEpisode, stream: StreamOption) => void;
+  onQueueEpisodeStream?: (episode: CatalogEpisode, stream: StreamOption) => Promise<string | null>;
+  queuedEpisodeIds?: ReadonlySet<string>;
   /** Abre o overlay de episódios diretamente em um episódio alvo (ex.: cartão "Próximo episódio"). */
   externalEpisodesTarget?: CatalogEpisode | null;
   onExternalEpisodesTargetConsumed?: () => void;
@@ -250,6 +254,7 @@ type MenuId = 'subs' | 'audio' | 'chapters' | 'episodes' | 'settings' | null;
 
 export const PlayerControls: React.FC<PlayerControlsProps> = ({
   title,
+  catalogTitle,
   paused,
   currentTime,
   duration,
@@ -306,6 +311,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   onAddSubtitle,
   seriesContext,
   onSelectEpisodeStream,
+  onQueueEpisodeStream,
+  queuedEpisodeIds,
   externalEpisodesTarget,
   onExternalEpisodesTargetConsumed,
   onNext,
@@ -349,7 +356,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   const showBuffer = duration > 0 || currentTime > 0 || buffered > 0;
   const bufferTone = bufferAhead >= 10 ? 'success' : bufferAhead >= 3 ? 'warning' : 'error';
 
-  const episodeTitle = parsedMetadata?.episodeTitle ? String(parsedMetadata.episodeTitle) : '';
+  const episodeTitle = !catalogTitle && parsedMetadata?.episodeTitle ? String(parsedMetadata.episodeTitle) : '';
   const hasChapters = chapters.length > 0;
   const codecBadge = formatVideoCodecBadge(videoInfo, parsedMetadata);
   const defaultAudioId = audioTracks.find((a) => a.isDefault)?.id ?? audioTracks[0]?.id;
@@ -357,11 +364,11 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   return (
     <div id="player-ui-overlay" className="absolute inset-0 flex flex-col justify-between pointer-events-none">
       {/* Topo: título, capítulo atual clicável e selos técnicos (ações da sala ficam no cabeçalho e na dock) */}
-      <div className="pointer-events-auto relative z-20 flex items-start justify-between gap-4 px-3 sm:px-6 pt-3 sm:pt-5 pb-14 bg-gradient-to-b from-lu-video/80 to-lu-video/0">
+      <div className="player-top-controls pointer-events-auto relative z-20 flex items-start justify-between gap-4 px-3 sm:px-6 pt-3 sm:pt-5 pb-14 bg-gradient-to-b from-lu-video/80 to-lu-video/0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="min-w-0">
-            <h2 id="player-media-title" className="m-0 text-[15px] sm:text-[16px] font-medium truncate">
-              {title || t('Stream de vídeo')}
+            <h2 id="player-media-title" title={catalogTitle} className="m-0 text-[15px] sm:text-[16px] font-medium truncate">
+              {catalogTitle || title || t('Stream de vídeo')}
             </h2>
             {(hasChapters || episodeTitle || isInspecting) && (
               <div className="hidden sm:flex items-center gap-2 text-[13px] text-lu-muted min-w-0 mt-0.5">
@@ -406,6 +413,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
           onClose={closeMenu}
           toggleRef={episodesToggleRef}
           onSelectEpisodeStream={onSelectEpisodeStream}
+          onQueueEpisodeStream={onQueueEpisodeStream}
+          queuedEpisodeIds={queuedEpisodeIds}
           initialTargetEpisode={episodesTarget}
           isViewer={isViewer}
         />
@@ -429,7 +438,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                 type="button"
                 aria-label={paused ? t('Reproduzir') : t('Pausar')}
                 onClick={onPlayToggle}
-                className="w-16 h-16 rounded-full inline-flex items-center justify-center bg-lu-surface/72 border border-white/12 backdrop-blur-md text-lu-text"
+                className="player-center-play w-16 h-16 rounded-full inline-flex items-center justify-center bg-lu-surface/72 border border-white/12 backdrop-blur-md text-lu-text"
               >
                 {paused ? <Play size={24} className="ml-0.5" /> : <Pause size={24} />}
               </button>
@@ -448,7 +457,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                   e.stopPropagation();
                   onPlayToggle();
                 }}
-                className="hidden sm:inline-flex w-[76px] h-[76px] rounded-full items-center justify-center bg-lu-surface/72 border border-white/12 backdrop-blur-md text-lu-text hover:bg-lu-elevated transition-colors"
+                className="player-center-play hidden sm:inline-flex w-[76px] h-[76px] rounded-full items-center justify-center bg-lu-surface/72 border border-white/12 backdrop-blur-md text-lu-text hover:bg-lu-elevated transition-colors"
               >
                 <Play size={30} className="ml-1" />
               </button>
@@ -718,7 +727,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
             )}
 
             {seriesContext && onSelectEpisodeStream && (
-              <div ref={episodesToggleRef} className="hidden sm:inline-flex">
+              <div ref={episodesToggleRef} className="inline-flex">
                 <IconButton
                   id="btn-episodes-menu-toggle"
                   label={t('Episódios')}
@@ -773,6 +782,9 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
               </IconButton>
             )}
 
+            {isFullscreen && (
+              <FullscreenSourceButton className="!w-8 !h-8 @[880px]:!w-9 @[880px]:!h-9 @[1060px]:!w-11 @[1060px]:!h-11" />
+            )}
             <IconButton
               id="btn-fullscreen-toggle"
               label={isFullscreen ? t('Sair da tela cheia (F)') : t('Tela cheia (F)')}

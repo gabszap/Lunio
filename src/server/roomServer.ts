@@ -7,7 +7,7 @@ import { issueRoomToken, verifyToken } from './access';
 import { config } from './config';
 import { isOriginAllowed } from './cors';
 import { checkRate, clientIp } from './limits';
-import { PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, ROOM_RECONNECT_GRACE_MS, playlistUrlKey } from '../types/sync';
+import { CATALOG_TITLE_MAX_LENGTH, PLAYLIST_MAX_ITEMS, REQUESTS_MAX_ITEMS, ROOM_RECONNECT_GRACE_MS, parseCatalogPlaybackRef, parseQueuedCatalogEpisode, playlistUrlKey, type PlaylistAddResult } from '../types/sync';
 import { warmUpMedia } from './media/resolver';
 import { pruneRoomUploads, uploadIdFromUrl } from './media/uploads';
 import { uploadIndex } from './media/uploadIndex';
@@ -704,7 +704,7 @@ export class RoomManager {
     }
   }
 
-  public sendSystemChat(room: RoomInternal, text: string, excludeWs?: WebSocket) {
+  public sendSystemChat(room: RoomInternal, text: string, excludeWs?: WebSocket, systemEvent?: ChatMessage['systemEvent']) {
     const chatMsg: ChatMessage = {
       id: `sys_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       userId: 'system',
@@ -712,10 +712,14 @@ export class RoomManager {
       text,
       timestamp: Date.now(),
       isSystem: true,
+      ...(systemEvent ? { systemEvent } : {}),
     };
 
-    // Transmite notificação ao vivo para os membros conectados (estilo juntos.lol),
-    // sem poluir o histórico persistente de mensagens de conversa
+    if (systemEvent) {
+      room.chatHistory.push(chatMsg);
+      if (room.chatHistory.length > 100) room.chatHistory.shift();
+    }
+    // Avisos efêmeros de presença e reprodução ficam restritos aos membros conectados.
     this.broadcast(room, {
       type: 'chat:message',
       message: chatMsg,
@@ -1679,22 +1683,29 @@ export class RoomManager {
       }
 
       case 'playlist:add': {
-        if (!isHost) return;
+        const requestId = typeof msg.requestId === 'string' && /^[\w-]{1,64}$/.test(msg.requestId) ? msg.requestId : undefined;
+        const confirm = (result: PlaylistAddResult) => {
+          if (requestId) this.send(ws, { type: 'playlist:add:result', requestId, result });
+        };
+        if (!isHost) return confirm({ status: 'forbidden' });
         const url = typeof msg.url === 'string' ? msg.url.trim() : '';
-        if (!/^https?:\/\//i.test(url) || url.length > 4096) return;
-        if (currentRoom.playlist.length >= PLAYLIST_MAX_ITEMS) return;
-        // O mesmo vídeo duas vezes na fila é quase sempre clique repetido; a Home já avisa quem tentou
-        if (currentRoom.playlist.some((i) => playlistUrlKey(i.url) === playlistUrlKey(url))) return;
-        const title = (typeof msg.title === 'string' ? msg.title.trim() : '').slice(0, 200) || 'Vídeo';
+        if (!/^https?:\/\//i.test(url) || url.length > 4096) return confirm({ status: 'invalid-url' });
+        if (currentRoom.playlist.length >= PLAYLIST_MAX_ITEMS) return confirm({ status: 'full' });
+        if (currentRoom.playlist.some((i) => playlistUrlKey(i.url) === playlistUrlKey(url))) return confirm({ status: 'duplicate' });
+        const catalogEpisode = parseQueuedCatalogEpisode(msg.catalogEpisode);
+        const title = (typeof msg.title === 'string' ? msg.title.trim() : '').slice(0, catalogEpisode ? 360 : 200) || 'Vídeo';
+        const itemId = `pl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
         currentRoom.playlist.push({
-          id: `pl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+          id: itemId,
           url,
           title,
           mimeType: typeof msg.mimeType === 'string' ? msg.mimeType.slice(0, 100) : undefined,
           fingerprint: typeof msg.fingerprint === 'string' && FINGERPRINT_RE.test(msg.fingerprint) ? msg.fingerprint : undefined,
+          catalogEpisode,
           addedById: clientSession.userId,
           addedBy: clientSession.username,
         });
+        confirm({ status: 'added', itemId });
         this.sendSystemChat(currentRoom, `➕ ${clientSession.username} adicionou à fila: "${title}"`);
         // Sonda o link já: o primeiro acesso a um vídeo novo é o que o TorBox/Torrentio limita (429), e é melhor
         // isso acontecer agora, sem ninguém esperando, do que na hora de tocar
@@ -1733,6 +1744,12 @@ export class RoomManager {
         const item = currentRoom.requests.find((i) => i.id === msg.itemId);
         if (!item || (!isHost && item.addedById !== clientSession.userId)) return;
         currentRoom.requests = currentRoom.requests.filter((i) => i.id !== item.id);
+        if (isHost) {
+          const host = clientSession.username;
+          this.sendSystemChat(currentRoom, `${host} recusou o pedido: "${item.title}"`, undefined, {
+            type: 'request-rejected', host, title: item.title,
+          });
+        }
         this.broadcast(currentRoom, { type: 'requests:update', requests: currentRoom.requests });
         break;
       }
@@ -1825,12 +1842,16 @@ export class RoomManager {
           ? { url: currentRoom.media.url, fingerprint: currentRoom.media.fingerprint }
           : undefined;
         const newGeneration = (currentRoom.media?.generation ?? currentRoom.lastMediaGeneration ?? 0) + 1;
+        const catalogTitle = typeof msg.media.catalogTitle === 'string' ? msg.media.catalogTitle.trim().slice(0, CATALOG_TITLE_MAX_LENGTH) : '';
+        const catalog = parseCatalogPlaybackRef(msg.media.catalog);
         currentRoom.media = {
           generation: newGeneration,
           url: mediaUrl,
           ownerId,
           fingerprint: typeof msg.media.fingerprint === 'string' && FINGERPRINT_RE.test(msg.media.fingerprint) ? msg.media.fingerprint : undefined,
           title: msg.media.title,
+          ...(catalogTitle ? { catalogTitle } : {}),
+          ...(catalog ? { catalog } : {}),
           duration: msg.media.duration,
           parsedTorrent: msg.media.parsedTorrent,
           chapters: msg.media.chapters,

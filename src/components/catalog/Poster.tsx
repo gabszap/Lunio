@@ -43,6 +43,23 @@ export const Poster: React.FC<{ item: CatalogItem; className?: string; iconSize?
   );
 };
 
+export function WatchProgressBar({ progress }: { progress?: number }) {
+  if (progress === undefined || !Number.isFinite(progress) || progress <= 0) return null;
+  const percent = Math.min(100, Math.round(progress * 100));
+  return (
+    <span
+      role="progressbar"
+      aria-label={t('Progresso')}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      className="absolute left-2 right-2 bottom-2 h-1 rounded-full bg-black/55 overflow-hidden"
+    >
+      <span className="block h-full rounded-full bg-lu-accent" style={{ width: `${percent}%` }} />
+    </span>
+  );
+}
+
 export const PosterCard: React.FC<{
   item: CatalogItem;
   onOpen: (item: CatalogItem) => void;
@@ -58,18 +75,7 @@ export const PosterCard: React.FC<{
   >
     <span className="relative block w-full">
       <Poster item={item} className="w-full aspect-[2/3] transition-[transform,border-color,box-shadow] duration-200 group-hover:-translate-y-1 group-hover:border-lu-accent/40 group-hover:shadow-[0_12px_28px_rgba(0,0,0,0.45)]" />
-      {progress !== undefined && progress > 0 && (
-        <span
-          role="progressbar"
-          aria-label={t('Progresso')}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(progress * 100)}
-          className="absolute left-2 right-2 bottom-2 h-1 rounded-full bg-black/55 overflow-hidden"
-        >
-          <span className="block h-full rounded-full bg-lu-accent" style={{ width: `${Math.min(100, Math.round(progress * 100))}%` }} />
-        </span>
-      )}
+      <WatchProgressBar progress={progress} />
     </span>
     <span className="flex flex-col min-w-0 w-full">
       <span className="text-[13px] font-semibold text-lu-text leading-snug line-clamp-2 break-words" title={item.name}>{item.name}</span>

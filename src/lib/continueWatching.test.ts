@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasPendingStart, readStartTime } from './startTime';
-import { MAX_CONTINUE, loadContinue, nextEpisodeOf, removeContinue, reportProgress, resumePositionFor, startPlayback, type ContinueRef } from './continueWatching';
+import { getWatchedEpisodes } from './catalog';
+import { MAX_CONTINUE, loadContinue, nextEpisodeOf, refFromSeriesContext, refreshPlaybackReference, removeContinue, reportProgress, resumePositionFor, startPlayback, upsertContinue, type ContinueRef } from './continueWatching';
 
 const series: ContinueRef = {
   type: 'series',
@@ -60,10 +61,14 @@ describe('continueWatching', () => {
     expect(loadContinue().filter((e) => e.id === 'tt10')).toHaveLength(1);
   });
 
-  it('terminou um episódio (95%): a entrada passa a ser o próximo, por começar', () => {
+  it('marca o episódio como assistido aos 85% e deixa o próximo por começar', () => {
     startPlayback(series);
-    reportProgress(300, 1400, 1_000);
-    reportProgress(1340, 1400, 2_000); // 95,7%
+    reportProgress(1189, 1400, 1_000);
+    expect(loadContinue()[0]).toMatchObject({ videoId: 'tt1:1:2', position: 1189 });
+    expect(getWatchedEpisodes().size).toBe(0);
+
+    reportProgress(1190, 1400, 2_000);
+    expect([...getWatchedEpisodes()]).toEqual(['tt1:1:2']);
     expect(loadContinue()).toEqual([
       { type: 'series', id: 'tt1', name: 'Anime', poster: 'https://img.test/p.jpg', videoId: 'tt1:1:3', season: 1, episode: 3, position: 0, duration: 0, next: true, updatedAt: 2_000 },
     ]);
@@ -76,15 +81,40 @@ describe('continueWatching', () => {
 
   it('terminou o filme ou o último episódio: sai da lista', () => {
     startPlayback(movie);
-    reportProgress(100, 6000, 1_000);
+    reportProgress(5100, 6000, 1_000);
     expect(loadContinue()).toHaveLength(1);
     reportProgress(5800, 6000, 2_000);
     expect(loadContinue()).toEqual([]);
 
     startPlayback({ ...series, next: null });
     reportProgress(100, 1400, 3_000);
-    reportProgress(1390, 1400, 4_000);
+    reportProgress(1190, 1400, 4_000);
     expect(loadContinue()).toEqual([]);
+    expect([...getWatchedEpisodes()]).toEqual(['tt1:1:2']);
+  });
+
+  it('marca como assistido imediatamente e sugere o próximo quando o catálogo chega depois', () => {
+    const context = {
+      seriesId: 'tt1', seriesType: 'series', seriesTitle: 'Anime',
+      currentEpisodeId: 'tt1:1:2', season: 1, episode: 2, episodes: [],
+    };
+    startPlayback(refFromSeriesContext(context), { resume: false });
+    reportProgress(500, 1400, 1_000);
+    reportProgress(1190, 1400, 2_000);
+    expect([...getWatchedEpisodes()]).toEqual(['tt1:1:2']);
+    expect(loadContinue()).toEqual([]);
+
+    refreshPlaybackReference(series);
+    expect(loadContinue()[0]).toMatchObject({ videoId: 'tt1:1:3', position: 0, next: true, updatedAt: 2_000 });
+  });
+
+  it('a resposta tardia não apaga progresso mais novo da série gravado por outra aba', () => {
+    startPlayback({ ...series, next: undefined }, { resume: false });
+    reportProgress(1190, 1400, 2_000);
+    upsertContinue({ type: 'series', id: 'tt1', name: 'Anime', videoId: 'tt1:1:3', episode: 3, season: 1, position: 60, duration: 1400, updatedAt: 3_000 });
+
+    refreshPlaybackReference(series);
+    expect(loadContinue()[0]).toMatchObject({ videoId: 'tt1:1:3', position: 60, updatedAt: 3_000 });
   });
 
   it('sem nada do catálogo tocando, nada é guardado', () => {

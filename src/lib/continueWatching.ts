@@ -5,34 +5,28 @@
  */
 
 import { setPendingStart } from './startTime';
+import { getWatchedEpisodes, setEpisodesWatched } from './catalog';
+import type { CatalogPlaybackRef } from '../types/media';
 
 const KEY = 'lunio_continue';
 export const CHANGE_EVENT = 'lunio:continue-changed';
 export const MAX_CONTINUE = 20;
 /** Abaixo disto o vídeo mal começou: não vira "continuar". */
 export const MIN_POSITION_S = 20;
-/** Passou disto, o episódio/filme conta como assistido. */
-export const DONE_RATIO = 0.95;
+const EPISODE_DONE_RATIO = 0.85;
+const MOVIE_DONE_RATIO = 0.95;
 /** Entre duas gravações do mesmo vídeo, no mínimo isto de avanço (o player avisa várias vezes por segundo). */
 const WRITE_GAP_S = 4;
 
-export interface EpisodeRef {
-  videoId: string;
-  season: number;
-  episode: number;
-}
+export type EpisodeRef = NonNullable<CatalogPlaybackRef['episode']>;
 
 /** O título do catálogo que toca (filme) ou de onde a série veio. */
 export type CatalogRef = Pick<ContinueRef, 'type' | 'id' | 'name' | 'poster'>;
 
 /** O que está tocando, vindo do catálogo (o App entrega ao começar). */
-export interface ContinueRef {
-  type: string;
-  id: string;
-  name: string;
+export interface ContinueRef extends CatalogPlaybackRef {
   poster?: string;
-  /** Série: o episódio que toca e o seguinte (se houver). Filme: nenhum dos dois. */
-  episode?: EpisodeRef;
+  /** Em séries, `undefined` aguarda o catálogo e `null` indica que o episódio não tem sucessor. */
   next?: EpisodeRef | null;
 }
 
@@ -50,6 +44,10 @@ export interface ContinueEntry {
   /** O episódio anterior terminou: esta entrada é o próximo, ainda sem começar. */
   next?: boolean;
   updatedAt: number;
+}
+
+export function continueProgress(entry?: ContinueEntry): number | undefined {
+  return entry && !entry.next && entry.duration > 0 ? entry.position / entry.duration : undefined;
 }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : null);
@@ -145,16 +143,19 @@ export function refFromSeriesContext(ctx: {
     name: ctx.seriesTitle,
     poster: ctx.seriesPoster,
     episode: { videoId: ctx.currentEpisodeId, season: ctx.season, episode: ctx.episode },
-    next: nextEpisodeOf(ctx.episodes, ctx.currentEpisodeId),
+    next: ctx.episodes.some((ep) => ep.id === ctx.currentEpisodeId)
+      ? nextEpisodeOf(ctx.episodes, ctx.currentEpisodeId) : undefined,
   };
 }
 
 /** Posição em que retomar este título/episódio, ou `null` (sem registro, já terminado, só o "próximo" ou de outro episódio). */
 export function resumePositionFor(ref: Pick<ContinueRef, 'type' | 'id' | 'episode'>): number | null {
+  if (ref.episode && getWatchedEpisodes().has(ref.episode.videoId)) return null;
   const e = loadContinue().find((x) => sameTitle(x, ref));
   if (!e || e.next || e.position < MIN_POSITION_S) return null;
   if ((ref.episode?.videoId ?? undefined) !== e.videoId) return null;
-  if (e.duration > 0 && e.position / e.duration >= DONE_RATIO) return null;
+  // Registros de episódios da versão anterior ainda podem ser retomados entre 85% e 95%.
+  if (e.duration > 0 && e.position / e.duration >= MOVIE_DONE_RATIO) return null;
   return e.position;
 }
 
@@ -162,12 +163,14 @@ export function resumePositionFor(ref: Pick<ContinueRef, 'type' | 'id' | 'episod
 
 let playing: ContinueRef | null = null;
 let lastWritten = { key: '', position: -Infinity };
+let finishedAt: number | null = null;
 
 /** Chamado quando um vídeo do catálogo começa (ou, com `null`, quando o que toca não vem dele). Também deixa o vídeo abrir de onde parou. */
-export function startPlayback(ref: ContinueRef | null) {
+export function startPlayback(ref: ContinueRef | null, { resume = true }: { resume?: boolean } = {}) {
   playing = ref;
+  finishedAt = null;
   lastWritten = { key: '', position: -Infinity };
-  if (ref) {
+  if (ref && resume) {
     const at = resumePositionFor(ref);
     setPendingStart(at);
   } else {
@@ -175,36 +178,60 @@ export function startPlayback(ref: ContinueRef | null) {
   }
 }
 
+/** Completa a referência de um episódio cujo catálogo chegou depois do início da reprodução. */
+export function refreshPlaybackReference(ref: ContinueRef) {
+  if (playing && sameTitle(playing, ref) && playing.episode?.videoId === ref.episode?.videoId) {
+    playing = ref;
+    if (finishedAt !== null && ref.next !== undefined) {
+      const now = finishedAt;
+      const newer = loadContinue().some((entry) => sameTitle(entry, ref) && entry.updatedAt > now);
+      if (newer) playing = null;
+      else finishPlayback(ref, now);
+    }
+  }
+}
+
+function finishPlayback(ref: ContinueRef, now: number) {
+  playing = null;
+  if (!ref.next) {
+    removeContinue(ref);
+    return;
+  }
+  upsertContinue({
+    type: ref.type,
+    id: ref.id,
+    name: ref.name,
+    poster: ref.poster,
+    videoId: ref.next.videoId,
+    season: ref.next.season,
+    episode: ref.next.episode,
+    position: 0,
+    duration: 0,
+    next: true,
+    updatedAt: now,
+  });
+}
+
 /** O player avisa a posição enquanto o vídeo toca; só vale para o que veio do catálogo. */
 export function reportProgress(position: number, duration: number, now = Date.now()) {
   const ref = playing;
-  if (!ref || !Number.isFinite(position) || position < MIN_POSITION_S) return;
+  if (!ref || finishedAt !== null || !Number.isFinite(position)) return;
   const ep = ref.episode;
-  const finished = duration > 0 && position / duration >= DONE_RATIO;
+  const knownDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  const finished = knownDuration > 0 && position / knownDuration >= (ep ? EPISODE_DONE_RATIO : MOVIE_DONE_RATIO);
 
   if (finished) {
-    // Terminou: filme (ou último episódio) sai da lista; episódio de série vira o próximo, ainda por começar
-    if (ep && ref.next) {
-      upsertContinue({
-        type: ref.type,
-        id: ref.id,
-        name: ref.name,
-        poster: ref.poster,
-        videoId: ref.next.videoId,
-        season: ref.next.season,
-        episode: ref.next.episode,
-        position: 0,
-        duration: 0,
-        next: true,
-        updatedAt: now,
-      });
-    } else {
-      removeContinue(ref);
+    if (ep) setEpisodesWatched([ep.videoId], true);
+    if (ep && ref.next === undefined) {
+      finishedAt = now;
+      if (loadContinue().some((entry) => sameTitle(entry, ref) && entry.videoId === ep.videoId)) removeContinue(ref);
+      return;
     }
-    playing = null; // já resolvido: não regrava nada depois dos créditos
+    finishPlayback(ref, now);
     return;
   }
 
+  if (position < MIN_POSITION_S) return;
   const key = `${ref.type}/${ref.id}/${ep?.videoId ?? ''}`;
   if (lastWritten.key === key && Math.abs(position - lastWritten.position) < WRITE_GAP_S) return;
   lastWritten = { key, position };
@@ -217,7 +244,7 @@ export function reportProgress(position: number, duration: number, now = Date.no
     season: ep?.season,
     episode: ep?.episode,
     position: Math.floor(position),
-    duration: Math.floor(duration),
+    duration: Math.floor(knownDuration),
     updatedAt: now,
   });
 }

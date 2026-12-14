@@ -53,6 +53,11 @@ export async function confirmRoomAction(page: Page, action: string) {
   await dialog.getByRole('button', { name: action, exact: true }).click();
 }
 
+export async function revealRoomDock(page: Page) {
+  const { x, y } = await page.evaluate(() => ({ x: innerWidth / 2, y: innerHeight - 4 }));
+  await page.mouse.move(x, y);
+}
+
 /** Preenche o apelido no modal "Como você quer ser chamado?" e confirma. */
 export async function submitName(page: Page, name: string) {
   const dialog = page.getByRole('dialog');

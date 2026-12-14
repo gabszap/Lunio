@@ -452,7 +452,7 @@ export const MenuPanel = React.forwardRef<
           type="button"
           aria-label={t('Fechar')}
           onClick={onClose}
-          className="sm:hidden inline-flex items-center justify-center w-11 h-11 -mr-2 rounded-[10px] text-lu-muted hover:bg-white/8"
+          className="player-menu-close sm:hidden inline-flex items-center justify-center w-11 h-11 -mr-2 rounded-[10px] text-lu-muted hover:bg-white/8"
         >
           <X size={20} strokeWidth={1.75} />
         </button>

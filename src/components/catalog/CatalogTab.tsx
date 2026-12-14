@@ -30,7 +30,7 @@ import { loadAddons, type VideoAddon } from '../../lib/addons';
 import type { StreamOption } from '../../lib/streams';
 import type { CatalogSeriesContext } from '../../types/media';
 import type { WatchIntent } from './types';
-import { CHANGE_EVENT as CONTINUE_CHANGE_EVENT, loadContinue, removeContinue, type CatalogRef, type ContinueEntry } from '../../lib/continueWatching';
+import { CHANGE_EVENT as CONTINUE_CHANGE_EVENT, continueProgress, loadContinue, removeContinue, type CatalogRef, type ContinueEntry } from '../../lib/continueWatching';
 
 export type { WatchIntent } from './types';
 
@@ -261,6 +261,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({
           <div key={`detail:${selected.type}/${selected.id}`} className="lu-tab-panel-right">
             <Detail
               item={selected}
+              continueEntry={continueList.find((entry) => entry.type === selected.type && entry.id === selected.id)}
               initialSeason={fromUrl && !calendarSeasonMalId ? initialSeason : null}
               calendarSeasonMalId={calendarSeasonMalId}
               episodeId={episodeId}
@@ -467,7 +468,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({
                 const entry = continueList.find((e) => e.type === item.type && e.id === item.id);
                 return (
                   <div className="relative group/continue">
-                    <PosterCard item={item} onOpen={openContinue} progress={entry && !entry.next && entry.duration > 0 ? entry.position / entry.duration : undefined} />
+                    <PosterCard item={item} onOpen={openContinue} progress={continueProgress(entry)} />
                     <button
                       type="button"
                       aria-label={t('Tirar de Continuar assistindo')}

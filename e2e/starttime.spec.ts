@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { createRoom, newUser, state, waitReady } from './helpers';
+import { createRoom, newUser, revealRoomDock, state, waitReady } from './helpers';
 
 /** Abre o endereço e, se a sala pedir o apelido de novo (mesmo usuário, ID mantido), responde. */
 async function open(page: Page, path: string) {
@@ -59,6 +59,7 @@ test('Compartilhar > "Link neste instante" copia o link da sala com o ?t= do pon
   await expect.poll(async () => (await state(host.page)).t, { timeout: 20_000 }).toBeGreaterThan(49);
 
   await host.page.keyboard.press('w'); // abre o painel da sala
+  await revealRoomDock(host.page);
   await host.page.getByRole('button', { name: 'Compartilhar', expanded: false }).click();
   await host.page.getByRole('menuitem', { name: /Link neste instante/ }).click();
   await expect(host.page.getByRole('button', { name: 'Link copiado' })).toBeVisible();

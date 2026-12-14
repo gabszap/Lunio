@@ -1,4 +1,4 @@
-import { Chapter, SubtitleTrack, AudioTrackOption } from './media';
+import type { Chapter, SubtitleTrack, AudioTrackOption, CatalogPlaybackRef } from './media';
 import type { RoomScreen, ScreenQualityId } from './screen';
 
 /** Prazo de retorno de um membro após cair o WebSocket. */
@@ -56,6 +56,10 @@ export interface RoomMedia {
   generation: number;
   url: string;
   title: string;
+  /** Título do episódio para exibição no player. */
+  catalogTitle?: string;
+  /** Identidade pública no catálogo, sem URL do stream nem dados do addon. */
+  catalog?: CatalogPlaybackRef;
   duration: number;
   parsedTorrent?: any;
   chapters?: Chapter[];
@@ -67,6 +71,9 @@ export interface RoomMedia {
   fingerprint?: string;
 }
 
+export type RoomMediaInput = Omit<RoomMedia, 'generation' | 'ownerId'>;
+export const CATALOG_TITLE_MAX_LENGTH = 640;
+
 /** Item da fila (playlist) da sala. A mídia só é resolvida (faixas, legendas) quando o Host toca o item. */
 export interface PlaylistItem {
   id: string;
@@ -74,12 +81,53 @@ export interface PlaylistItem {
   title: string;
   mimeType?: string;
   fingerprint?: string;
+  catalogEpisode?: QueuedCatalogEpisode;
   addedById: string;
   addedBy: string;
 }
 
+/** Identidade pública do episódio, suficiente para reabrir a série ao tocar o item. */
+export interface QueuedCatalogEpisode {
+  seriesId: string;
+  seriesTitle: string;
+  seriesType: string;
+  episodeId: string;
+  season: number;
+  episode: number;
+  episodeTitle?: string;
+}
+
+const catalogText = (text: unknown, max: number): text is string =>
+  typeof text === 'string' && text.trim().length > 0 && text.length <= max;
+const catalogIndex = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
+
+export function parseCatalogPlaybackRef(value: unknown): CatalogPlaybackRef | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { type, id, name, episode } = value as Record<string, unknown>;
+  if (!catalogText(type, 30) || !/^[a-z][a-z0-9._-]*$/i.test(type) || !catalogText(id, 100) || !catalogText(name, 300)) return;
+  if (type === 'movie') return episode === undefined ? { type, id, name } : undefined;
+  if (!episode || typeof episode !== 'object') return;
+  const { videoId, season, episode: episodeNumber } = episode as Record<string, unknown>;
+  if (!catalogText(videoId, 200) || !catalogIndex(season) || !catalogIndex(episodeNumber)) return;
+  return { type, id, name, episode: { videoId, season, episode: episodeNumber } };
+}
+
+export function parseQueuedCatalogEpisode(value: unknown): QueuedCatalogEpisode | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { seriesId, seriesTitle, seriesType, episodeId, season, episode, episodeTitle } = value as Record<string, unknown>;
+  if (!catalogText(seriesId, 200) || !catalogText(seriesTitle, 300) || !catalogText(seriesType, 32) ||
+    !/^[a-z][a-z0-9._-]*$/i.test(seriesType) || !catalogText(episodeId, 200) ||
+    !catalogIndex(season) || !catalogIndex(episode)) return;
+  const title = typeof episodeTitle === 'string' ? episodeTitle.trim().slice(0, 300) : '';
+  return { seriesId, seriesTitle, seriesType, episodeId, season, episode, ...(title ? { episodeTitle: title } : {}) };
+}
+
 export const PLAYLIST_MAX_ITEMS = 50;
 export const REQUESTS_MAX_ITEMS = 30;
+
+export type PlaylistAddResult =
+  | { status: 'added'; itemId: string }
+  | { status: 'forbidden' | 'invalid-url' | 'full' | 'duplicate' };
 
 /** Chave para saber se dois links da fila são o mesmo vídeo (ignora espaços e o #fragmento). */
 export const playlistUrlKey = (url: string) => url.trim().replace(/#.*$/, '');
@@ -152,6 +200,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isSystem?: boolean;
+  systemEvent?: { type: 'request-rejected'; host: string; title: string };
 }
 
 // Mensagens Cliente -> Servidor
@@ -187,16 +236,7 @@ export type ClientMessage =
     }
   | {
       type: 'media:set';
-      media: {
-        url: string;
-        title: string;
-        duration: number;
-        parsedTorrent?: any;
-        chapters?: Chapter[];
-        subtitles?: SubtitleTrack[];
-        audioTracks?: AudioTrackOption[];
-        fingerprint?: string;
-      };
+      media: RoomMediaInput;
       initialPosition?: number;
     }
   | { type: 'media:clear'; generation: number }
@@ -263,10 +303,12 @@ export type ClientMessage =
     }
   | {
       type: 'playlist:add';
+      requestId?: string;
       url: string;
       title: string;
       mimeType?: string;
       fingerprint?: string;
+      catalogEpisode?: QueuedCatalogEpisode;
     }
   | {
       type: 'playlist:remove';
@@ -376,6 +418,11 @@ export type ServerMessage =
   | {
       type: 'playlist:update';
       playlist: PlaylistItem[];
+    }
+  | {
+      type: 'playlist:add:result';
+      requestId: string;
+      result: PlaylistAddResult;
     }
   | {
       type: 'requests:update';

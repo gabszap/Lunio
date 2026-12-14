@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { FIXTURE_URL, createRoom, submitName } from './helpers';
+import { CHAPTERS_URL, FIXTURE_URL, createRoom, state, submitName, waitReady } from './helpers';
 
 const ADDON_PORT = 3102;
 const MANIFEST_URL = `http://127.0.0.1:${ADDON_PORT}/manifest.json`;
@@ -293,11 +293,12 @@ test.describe('Menu de episódios no player', () => {
     await page.mouse.move(640, 360); // mostra os controles
     await episodesToggle(page).click();
     await episodesOverlay(page).getByText('Segundo').click();
+    await episodesOverlay(page).getByRole('menuitem', { name: 'Tocar agora' }).click();
     await expect(episodesOverlay(page).getByText('Nenhum addon configurado. Adicione um na aba Catálogo.')).toBeVisible();
     await page.close();
   });
 
-  test('Espaço numa linha de episódio abre as fontes e não dá play/pause no vídeo', async ({ browser }) => {
+  test('Espaço numa linha de episódio abre o menu e não dá play/pause no vídeo', async ({ browser }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await playEpisodeOne(page);
     await page.mouse.move(640, 360); // mostra os controles
@@ -306,8 +307,48 @@ test.describe('Menu de episódios no player', () => {
 
     await episodesOverlay(page).getByRole('button', { name: /Segundo/ }).focus();
     await page.keyboard.press('Space');
+    await expect(episodesOverlay(page).getByRole('menuitem', { name: 'Tocar agora' })).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(episodesOverlay(page).getByText('Escolha uma fonte para assistir')).toBeVisible();
     expect(await page.locator('video').evaluate((v: HTMLVideoElement) => v.paused)).toBe(before);
     await page.close();
+  });
+
+  test('Tab navega nas fontes do episódio durante uma abertura pulável', async ({ browser }) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    try {
+      await page.route('**/stream/series/tt2%3A1%3A1.json', (route) => route.fulfill({
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        json: { streams: [{ name: 'Teste', title: 'Filme.1080p.H264.mkv', url: CHAPTERS_URL }] },
+      }));
+      await playEpisodeOne(page);
+      await waitReady(page);
+      await page.keyboard.press('l');
+      await expect(page.locator('#skip-chapter-prompt')).toBeVisible();
+      await page.mouse.move(640, 360);
+      await episodesToggle(page).click();
+
+      const overlay = episodesOverlay(page);
+      await overlay.getByRole('button', { name: /Segundo/ }).click();
+      await overlay.getByRole('menuitem', { name: 'Tocar agora' }).click();
+      const sources = overlay.locator('[data-episodes-view="sources"]');
+      await expect(sources.getByRole('heading', { name: /Segundo/ })).toBeFocused();
+      const close = sources.getByRole('button', { name: 'Fechar', exact: true });
+      await page.keyboard.press('Tab');
+      await expect(close).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(sources.getByRole('button', { name: /Voltar/ })).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(close).toBeFocused();
+
+      await page.keyboard.press('k');
+      await page.keyboard.press('ArrowRight');
+      expect(await state(page)).toMatchObject({ paused: true });
+      expect((await state(page)).t).toBeLessThan(15);
+      await page.keyboard.press('Escape');
+      await expect(overlay).toBeHidden();
+    } finally {
+      await page.close();
+    }
   });
 });

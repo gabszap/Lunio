@@ -131,9 +131,13 @@ export const ChatTab: React.FC<ChatTabProps> = ({ messages, members, currentUser
         ) : (
           messages.map((msg) => {
             if (msg.isSystem) {
+              const event = msg.systemEvent;
+              const text = event?.type === 'request-rejected'
+                ? t('{host} recusou o pedido: "{title}"', { host: event.host, title: event.title })
+                : msg.text;
               return (
                 <div key={msg.id} className="text-center text-[12px] text-lu-disabled py-0.5">
-                  {msg.text.replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu, '')}
+                  {text.replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu, '')}
                 </div>
               );
             }

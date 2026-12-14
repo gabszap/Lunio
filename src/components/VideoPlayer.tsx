@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useCallback, useRef, useState, useEffect, useLayoutEffect } from 'react';
 import {
   MediaPlayer,
   MediaProvider,
@@ -10,13 +10,12 @@ import {
 import '@vidstack/react/player/styles/base.css';
 
 import { Play, X } from 'lucide-react';
-import { getVideoElement } from './player/dom';
-import { MediaSource, Chapter, SubtitleTrack, AudioTrackOption, VideoInfo, CatalogSeriesContext } from '../types/media';
+import { MediaSource, Chapter, SubtitleTrack, AudioTrackOption, VideoInfo, CatalogSeriesContext, CatalogPlaybackRef } from '../types/media';
 import { episodeTag, type CatalogEpisode } from '../lib/catalog';
 import type { StreamOption } from '../lib/streams';
 import { PlayerControls } from './PlayerControls';
 import type { VideoQualityOption } from './SettingsMenu';
-import type { PlaylistItem, RoomState } from '../types/sync';
+import type { PlaylistItem, RoomMedia, RoomState } from '../types/sync';
 import { MemberGrid } from './room/MemberGrid';
 import { audioBoost } from '../lib/audioBoost';
 import { getYouTubeId } from '../lib/media';
@@ -43,8 +42,9 @@ import {
 } from './player/overlays';
 import { useAlternateAudio } from './player/useAlternateAudio';
 import { useControlsVisibility } from './player/useControlsVisibility';
-import { useFullscreen } from './player/useFullscreen';
+import { useFullscreen, usePictureInPicture } from './player/useFullscreen';
 import { useMediaInspection } from './player/useMediaInspection';
+import { useCatalogHeading } from './player/useCatalogHeading';
 import { useVideoCodecNotice } from './player/useVideoCodecNotice';
 import { useDiscordPresence } from './player/useDiscordPresence';
 import { useNativeVideoEvents } from './player/useNativeVideoEvents';
@@ -64,11 +64,13 @@ export type { AspectMode } from './player/usePlayerPrefs';
 interface VideoPlayerProps {
   source: MediaSource;
   title?: string;
+  catalogTitle?: string;
+  catalog?: CatalogPlaybackRef;
   chapters?: Chapter[];
   subtitles?: SubtitleTrack[];
   audioTracks?: AudioTrackOption[];
   autoPlay?: boolean;
-  onMediaChangeRequested?: (media: any) => void;
+  onMediaChangeRequested?: (media: RoomMedia) => void;
   onOpenRoomLobby?: () => void;
   isWatchPartyOpen?: boolean;
   onToggleWatchParty?: () => void;
@@ -85,13 +87,39 @@ interface VideoPlayerProps {
   onPlayPlaylistItem?: (item: PlaylistItem) => void;
   seriesContext?: CatalogSeriesContext | null;
   onSelectEpisodeStream?: (episode: CatalogEpisode, stream: StreamOption) => void;
+  onQueueEpisodeStream?: (episode: CatalogEpisode, stream: StreamOption) => Promise<string | null>;
   /** Estado ao vivo da sala (para renderizar Telas 2 e 4 sem vídeo). */
   roomState?: RoomState | null;
   onSelectMember?: (memberId: string) => void;
-  /** Dock e barra lateral (overlay) renderizados dentro do elemento :fullscreen. */
-  fullscreenDock?: React.ReactNode;
+  /** Barra lateral renderizada dentro do elemento :fullscreen. */
   fullscreenSidebar?: React.ReactNode;
 }
+
+/** O alvo de tela cheia e a transmissão sobrevivem à troca do vídeo da sala. */
+export const VideoPlayer: React.FC<VideoPlayerProps> = ({ fullscreenSidebar, ...playbackProps }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const { liveActive } = useScreenShare();
+  const fullscreen = useFullscreen(containerRef, playbackProps.onCloseWatchParty);
+  const { isFullscreen, handleFullscreenToggle } = fullscreen;
+  const windowFullscreen = isFullscreen && !document.fullscreenElement;
+  const hasSource = Boolean(playbackProps.source.src?.trim());
+
+  return (
+    <div
+      ref={containerRef}
+      data-room-player-stage
+      className={windowFullscreen
+        ? 'fixed inset-0 z-50 w-screen h-screen max-w-none max-h-none window-fullscreen bg-black overflow-hidden'
+        : 'relative w-full h-full min-h-0 overflow-hidden'}
+    >
+      <VideoPlayback key={JSON.stringify([playbackProps.source.src, playbackProps.catalog?.episode?.videoId])} {...playbackProps} fullscreen={fullscreen} />
+      <ScreenStage isFullscreen={isFullscreen} onFullscreenToggle={handleFullscreenToggle} />
+      {/* A moldura pinta os cantos sem recortar o vídeo com ASS no Chromium. */}
+      {(hasSource || liveActive) && !isFullscreen && <RoundedCornersFrame />}
+      {isFullscreen && fullscreenSidebar}
+    </div>
+  );
+};
 
 /**
  * Player de vídeo do Lunio. Aqui fica só a composição: o estado compartilhado, a ordem dos hooks (em ./player/*) e a renderização.
@@ -100,9 +128,11 @@ interface VideoPlayerProps {
  *  - useSubtitles / useMediaInspection: faixas, ranking e gating de legenda
  *  - usePlaybackControls / usePlayerShortcuts / useControlsVisibility / useFullscreen: interação
  */
-export const VideoPlayer: React.FC<VideoPlayerProps> = ({
+const VideoPlayback: React.FC<VideoPlayerProps & { fullscreen: ReturnType<typeof useFullscreen> }> = ({
   source,
   title,
+  catalogTitle,
+  catalog,
   chapters: initialChapters = [],
   subtitles: initialSubtitles = [],
   audioTracks: initialAudioTracks = [],
@@ -119,15 +149,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   onPlayPlaylistItem,
   seriesContext,
   onSelectEpisodeStream,
+  onQueueEpisodeStream,
   roomState,
   onSelectMember,
-  fullscreenDock,
-  fullscreenSidebar,
+  fullscreen,
 }) => {
+  const catalogEpisodeId = catalog?.episode?.videoId;
   const playerRef = useRef<MediaPlayerInstance>(null);
   const mediaProviderRef = useRef<MediaProviderInstance>(null);
   const providerReadyRef = useRef<boolean>(false);
-  const containerRef = useRef<HTMLDivElement>(null);
   const isSwitchingAudioRef = useRef<boolean>(false);
   const audioOffsetRef = useRef<number>(0);
   const totalDurationRef = useRef<number>(0);
@@ -154,6 +184,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [buffered, setBuffered] = useState<number>(0);
   const [bufferedRanges, setBufferedRanges] = useState<{ start: number; end: number }[]>([]);
   const [mediaTitle, setMediaTitle] = useState<string>(title || '');
+  const catalogHeading = useCatalogHeading(title, catalogTitle);
   const [parsedMetadata, setParsedMetadata] = useState<any>(null);
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
   const [volume, setVolume] = useState<number>(() => {
@@ -182,17 +213,30 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const prefs = usePlayerPrefs();
   const screenShare = useScreenShare();
   const { liveActive, liveFocused } = screenShare;
-  // O vídeo segue sincronizado na miniatura. Só a fonte em foco tem som.
-  useEffect(() => {
+  const audioState = useRef({ muted, liveFocused });
+  audioState.current = { muted, liveFocused };
+  const syncPlayerMute = useCallback(() => {
     const player = playerRef.current;
-    if (player) player.muted = muted || liveFocused;
-  }, [muted, liveFocused]);
+    if (!player) return;
+    const videoEl = player.el?.querySelector('video') ?? null;
+    const state = audioState.current;
+    player.muted = state.muted || (state.liveFocused && !audioBoost.isAttached(videoEl));
+  }, []);
+  // O vídeo segue sincronizado na miniatura. Só a fonte em foco tem som.
+  useLayoutEffect(() => {
+    audioBoost.setOutputMuted(muted || liveFocused);
+    syncPlayerMute();
+  }, [muted, liveFocused, syncPlayerMute]);
+  useLayoutEffect(() => () => audioBoost.attachToElement(null), []);
+  useLayoutEffect(() => {
+    playerRef.current?.el?.toggleAttribute('data-fullscreen', fullscreen.isFullscreen);
+  }, [fullscreen.isFullscreen]);
   useEffect(() => {
     if (!hasSource) return;
     const frame = requestAnimationFrame(() => subtitleManager.resize());
     return () => cancelAnimationFrame(frame);
   }, [hasSource, liveFocused]);
-  const fullscreen = useFullscreen(playerRef, containerRef, onCloseWatchParty);
+  const { isPip, handlePipToggle } = usePictureInPicture(playerRef);
   const subs = useSubtitles({ playerRef, audioOffsetRef, setPaused, initialSubtitles });
   const { detectedSubtitles, readiness, setReadiness, activeSubtitle, setActiveSubtitle } = subs;
 
@@ -227,6 +271,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     source,
     hasSource,
     title,
+    catalogEpisodeId,
     autoPlay,
     initialChapters,
     initialSubtitles,
@@ -288,8 +333,18 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }, [liveFocused, handleMenuOpenChange]);
 
   // Fila da sala: o botão "próximo" só fica ativo com itens na fila
-  const [queueSize, setQueueSize] = useState(() => syncManager.getPlaylist().length);
-  useEffect(() => syncManager.subscribeState(() => setQueueSize(syncManager.getPlaylist().length)), []);
+  const playlist = roomState?.playlist;
+  const queueSize = playlist?.length ?? 0;
+  const { seriesId, seriesType } = seriesContext ?? {};
+  const queuedEpisodeIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const { catalogEpisode } of playlist ?? []) {
+      if (catalogEpisode && catalogEpisode.seriesId === seriesId && catalogEpisode.seriesType === seriesType) {
+        ids.add(catalogEpisode.episodeId);
+      }
+    }
+    return ids;
+  }, [playlist, seriesId, seriesType]);
   const playNextInQueue = () => {
     const next = syncManager.getPlaylist()[0];
     if (next && syncManager.isRoomHost()) onPlayPlaylistItem?.(next);
@@ -302,6 +357,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         const videoEl = playerRef.current.el.querySelector('video');
         if (videoEl) {
           audioBoost.attachToElement(videoEl);
+          syncPlayerMute();
           if (document.pictureInPictureEnabled && typeof videoEl.requestPictureInPicture === 'function') {
             setCanPip(true);
           }
@@ -310,13 +366,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }, 500);
 
     return () => clearTimeout(timer);
-  }, [source.src, resolvedStreamUrl]);
+  }, [source.src, resolvedStreamUrl, syncPlayerMute]);
 
   useDiscordPresence({ paused, currentTime, duration });
   useNativeVideoEvents({
     playerRef,
     resolvedStreamUrl,
     source,
+    catalogEpisodeId,
     resumePrompt,
     isSwitchingAudioRef,
     audioOffsetRef,
@@ -341,6 +398,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     playerRef,
     source,
     title,
+    catalog,
+    catalogTitle: catalogHeading,
     mediaTitle,
     duration,
     currentTime,
@@ -455,51 +514,19 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   if (!hasSource) {
     const liveRoomState = roomState ?? syncManager.getRoomState();
     const currentUser = syncManager.getUser();
-    const isNativeFsStandby = typeof document !== 'undefined' && !!document.fullscreenElement;
-    const isWindowFsStandby = isFullscreen && !isNativeFsStandby;
-
-    if (liveActive) {
-      return (
-        <div
-          id="video-player-standby"
-          ref={containerRef}
-          className={`${
-            isWindowFsStandby
-              ? 'fixed inset-0 z-50 w-screen h-screen max-w-none max-h-none window-fullscreen bg-black'
-              : isFullscreen
-              ? 'relative w-full h-full rounded-none border-0 bg-black'
-              : 'relative w-full h-full rounded-[18px] lu-video-bg border border-lu-border'
-          } overflow-hidden flex items-center justify-center select-none`}
-        >
-          <ScreenStage onFullscreenToggle={fullscreen.handleFullscreenToggle} />
-          {syncStatus.reconnecting && <ReconnectingBanner />}
-          {isFullscreen && fullscreenDock}
-          {isFullscreen && fullscreenSidebar}
-        </div>
-      );
-    }
-
     return (
       <div
         id="video-player-standby"
-        ref={containerRef}
-        className={`${
-          isWindowFsStandby
-            ? 'fixed inset-0 z-50 w-screen h-screen max-w-none max-h-none window-fullscreen bg-black'
-            : 'relative w-full h-full min-h-0'
-        } flex items-center justify-center select-none`}
+        className="relative w-full h-full min-h-0 flex items-center justify-center select-none"
       >
-        <MemberGrid
+        {!liveActive && <MemberGrid
           members={liveRoomState?.members ?? []}
           currentUserId={currentUser.id}
           currentUsername={currentUser.username}
           roomState={liveRoomState}
           onSelectMember={onSelectMember}
-        />
-        <ScreenStage onFullscreenToggle={fullscreen.handleFullscreenToggle} />
+        />}
         {syncStatus.reconnecting && <ReconnectingBanner />}
-        {isFullscreen && fullscreenDock}
-        {isFullscreen && fullscreenSidebar}
       </div>
     );
   }
@@ -508,8 +535,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const isCursorHidden = !liveFocused && !controlsVisible && !paused;
   const showControls = controlsVisible || paused;
 
-  const isNativeFs = typeof document !== 'undefined' && !!document.fullscreenElement;
-  const isWindowFs = isFullscreen && !isNativeFs;
   const isViewer = syncStatus.isConnected && !syncStatus.isHost;
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
@@ -604,17 +629,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   return (
     <div
       id="video-player-root"
-      ref={containerRef}
       onMouseMove={resetControlsTimer}
       onPointerDown={resetControlsTimer}
       style={isCursorHidden ? { cursor: 'none' } : undefined}
-      className={`${
-        isWindowFs
-          ? `fixed inset-0 z-50 w-screen h-screen max-w-none max-h-none window-fullscreen bg-black aspect-${aspectMode}`
-          : isFullscreen
-          ? `h-full aspect-auto rounded-none bg-black aspect-${aspectMode}`
-          : `relative w-full h-full lu-video-bg aspect-${aspectMode}`
-      } overflow-hidden select-none group text-lu-text ${isCursorHidden ? 'hide-cursor cursor-none' : ''} ${liveFocused ? 'screen-covering' : ''}`}
+      className={`relative w-full h-full lu-video-bg aspect-${aspectMode} overflow-hidden select-none group text-lu-text ${isCursorHidden ? 'hide-cursor cursor-none' : ''} ${liveFocused ? 'screen-covering' : ''}`}
     >
       <div className="relative h-full w-full">
         <div id="room-video-frame" className={`relative w-full h-full min-w-0 min-h-0 bg-black ${liveFocused ? 'invisible pointer-events-none' : ''}`}>
@@ -637,8 +655,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   startLevel: -1,
                 };
               }
-              const videoEl = getVideoElement(playerRef);
+              const videoEl = playerRef.current?.el?.querySelector('video');
               if (videoEl) audioBoost.attachToElement(videoEl);
+              syncPlayerMute();
             }}
             onQualitiesChange={syncQualitiesFromPlayer}
             onQualityChange={syncQualitiesFromPlayer}
@@ -656,7 +675,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             logLevel="warn"
             playbackRate={playbackRate}
             volume={volume}
-            muted={muted || liveFocused}
+            muted={muted}
             inert={liveFocused}
             onCanPlay={playerEvents.onCanPlay}
             onTimeUpdate={playerEvents.onTimeUpdate}
@@ -735,7 +754,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               {isBuffering && !paused && !playbackError && <BufferingOverlay bufferAheadNow={bufferAheadNow} />}
 
               {/* Espectador: vídeo pausado pelo Host */}
-              {paused && isViewer && !playbackError && <HostPausedOverlay pausedByName={pausedByName} />}
+              {paused && isViewer && !playbackError && !controls.menuOpen && <HostPausedOverlay pausedByName={pausedByName} />}
 
               {/* Clique no vídeo: play/pause; duplo clique: tela cheia */}
               <div
@@ -830,6 +849,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               >
                 <PlayerControls
                   title={mediaTitle}
+                  catalogTitle={catalogHeading}
                   paused={paused}
                   currentTime={currentTime}
                   duration={duration}
@@ -848,7 +868,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   playbackRate={playbackRate}
                   volumeBoost={prefs.volumeBoost}
                   isFullscreen={isFullscreen}
-                  isPip={fullscreen.isPip}
+                  isPip={isPip}
                   canPip={canPip}
                   aspectCover={aspectMode !== 'fit'}
                   aspectMode={aspectMode}
@@ -874,7 +894,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   subtitleBottomOffset={prefs.subtitleBottomOffset}
                   onSubtitleBottomOffsetChange={prefs.handleSubtitleBottomOffsetChange}
                   onFullscreenToggle={fullscreen.handleFullscreenToggle}
-                  onPipToggle={fullscreen.handlePipToggle}
+                  onPipToggle={handlePipToggle}
                   onToggleAspect={prefs.handleToggleAspect}
                   // Legenda selecionada é estado local: nada é enviado à sala
                   onSubtitleChange={(sub) => setActiveSubtitle(sub)}
@@ -887,6 +907,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   onAddSubtitle={onAddSubtitle}
                   seriesContext={seriesContext}
                   onSelectEpisodeStream={onSelectEpisodeStream}
+                  onQueueEpisodeStream={onQueueEpisodeStream}
+                  queuedEpisodeIds={queuedEpisodeIds}
                   externalEpisodesTarget={nextEpisodeTarget}
                   onExternalEpisodesTargetConsumed={() => setNextEpisodeTarget(null)}
                   onNext={syncStatus.isConnected && syncStatus.isHost ? playNextInQueue : undefined}
@@ -933,7 +955,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             </>
           )}
         </div>
-        <ScreenStage onFullscreenToggle={fullscreen.handleFullscreenToggle} />
       </div>
 
       {syncStatus.reconnecting && <ReconnectingBanner />}
@@ -948,13 +969,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         />
       )}
 
-      {/* Cantos arredondados "falsos": o container é retangular e esta moldura pinta os cantos com a cor da página.
-          Recortar o <video> com border-radius faz o Chromium no Windows (overlay de hardware) mostrar tela preta
-          enquanto nada está por cima do vídeo; em tela cheia não há cantos, por isso lá não acontecia. */}
-      {!isFullscreen && <RoundedCornersFrame />}
-
-      {isFullscreen && fullscreenDock}
-      {isFullscreen && fullscreenSidebar}
     </div>
   );
 };

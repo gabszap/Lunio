@@ -1,6 +1,6 @@
 import { useEffect, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react';
 import type { MediaPlayerInstance } from '@vidstack/react';
-import type { AudioTrackOption, Chapter, SubtitleTrack } from '../../types/media';
+import type { AudioTrackOption, CatalogPlaybackRef, Chapter, MediaSource, SubtitleTrack } from '../../types/media';
 import { audioBoost } from '../../lib/audioBoost';
 import { formatTime } from '../../lib/chapters';
 import { logger } from '../../lib/logger';
@@ -17,8 +17,10 @@ export type PlayerSeek = (time: number, roomPlayback?: { playing: boolean }) => 
  */
 export function usePlaybackControls(args: {
   playerRef: RefObject<MediaPlayerInstance | null>;
-  source: { src: string };
+  source: MediaSource;
   title?: string;
+  catalog?: CatalogPlaybackRef;
+  catalogTitle?: string;
   mediaTitle: string;
   duration: number;
   currentTime: number;
@@ -50,7 +52,7 @@ export function usePlaybackControls(args: {
   setVolumeBoost: Dispatch<SetStateAction<number>>;
 }) {
   const {
-    playerRef, source, title, mediaTitle, duration, currentTime, paused, muted, syncStatus,
+    playerRef, source, title, catalog, catalogTitle, mediaTitle, duration, currentTime, paused, muted, syncStatus,
     detectedChapters, detectedSubtitles, detectedAudioTracks, resumePrompt, remuxFrom,
     isSwitchingAudioRef, audioOffsetRef, wasPlayingBeforeAudioSwitchRef, wasPlayingBeforeSeekRef, pendingPlayRef,
     pendingSeekRef, lastKnownTimeRef, isExplicitSeekingRef, handleSeekRef,
@@ -101,7 +103,10 @@ export function usePlaybackControls(args: {
           if (!currentRoomMedia || currentRoomMedia.url !== source.src) {
             syncManager.emitMedia({
               url: source.src,
-              title: mediaTitle || title || 'Vídeo',
+              title: (catalog ? title : mediaTitle) || title || 'Vídeo',
+              catalog,
+              catalogTitle,
+              fingerprint: source.fingerprint,
               duration: duration || 0,
               chapters: detectedChapters,
               subtitles: detectedSubtitles,

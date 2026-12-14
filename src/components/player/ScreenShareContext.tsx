@@ -26,8 +26,9 @@ export interface HostLiveStats {
 
 
 export interface ScreenShareValue {
-  /** O botão "Transmitir a tela" deve aparecer (Host, sala, navegador capaz, servidor com a flag ligada). */
+  /** O Host pode iniciar a transmissão nesta sessão. */
   canBroadcast: boolean;
+  broadcastUnavailable: 'checking' | 'disabled' | 'unsupported' | null;
   /** Este navegador sabe assistir a uma transmissão. */
   canWatch: boolean;
   screen: RoomScreen | null;
@@ -76,6 +77,7 @@ export interface ScreenShareValue {
 
 const INERT: ScreenShareValue = {
   canBroadcast: false,
+  broadcastUnavailable: null,
   canWatch: false,
   screen: null,
   isBroadcaster: false,
@@ -138,7 +140,7 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [inRoom, setInRoom] = useState(() => Boolean(syncManager.getStatus().roomId));
   const [isHost, setIsHost] = useState(() => syncManager.getStatus().isHost);
   const [screen, setScreen] = useState<RoomScreen | null>(() => syncManager.getScreen());
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
   const [hostStatus, setHostStatus] = useState<HostScreenStatus>('idle');
   const [hostError, setHostError] = useState<string | null>(null);
   const [hostNotice, setHostNotice] = useState<string | null>(null);
@@ -186,7 +188,9 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const me = syncManager.getUserId();
   const isBroadcaster = Boolean(screen && screen.hostId === me);
-  const { canBroadcast } = screenAvailability({ discord, capabilities, enabled, isHost, connected });
+  const { canBroadcast, why } = screenAvailability({ discord, capabilities, enabled: enabled === true, isHost, connected });
+  const broadcastUnavailable = why === 'disabled' && enabled === null ? 'checking'
+    : why === 'unsupported' || why === 'disabled' ? why : null;
   const viewing = viewerStatus === 'connecting' || viewerStatus === 'watching';
   const liveActive = viewing || hostStatus === 'starting' || hostStatus === 'live';
   const liveFocused = liveActive && (!hasRoomMedia || stageFocus === 'live');
@@ -204,15 +208,21 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
   useEffect(() => {
     if (!connected || !isHost || !capabilities.host) return;
     let alive = true;
-    const check = () => void screenApi.isEnabled().then((v) => alive && setEnabled(v));
-    check();
-    // Uma consulta que falhou (rede, limite do /api/status) não pode esconder o botão para sempre: tenta de novo enquanto estiver "desligado"
-    const retry = enabled ? null : setInterval(check, 20_000);
+    let retry: number | undefined;
+    let retryDelay = 3_000;
+    const check = async () => {
+      const available = await screenApi.isEnabled();
+      if (!alive) return;
+      if (available !== null) setEnabled(available);
+      if (available !== true) retry = window.setTimeout(check, available === null ? retryDelay : 20_000);
+      retryDelay = available === null ? Math.min(retryDelay * 2, 20_000) : 3_000;
+    };
+    void check();
     return () => {
       alive = false;
-      if (retry) clearInterval(retry);
+      window.clearTimeout(retry);
     };
-  }, [connected, isHost, capabilities.host, enabled]);
+  }, [connected, isHost, capabilities.host]);
 
   // Baixa o motor assim que a pessoa pode transmitir (ou que há uma transmissão para assistir): o seletor de tela tem pouco tempo depois do clique
   useEffect(() => {
@@ -438,6 +448,7 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const value = useMemo<ScreenShareValue>(
     () => ({
       canBroadcast,
+      broadcastUnavailable,
       canWatch: capabilities.viewer,
       screen,
       isBroadcaster,
@@ -465,7 +476,7 @@ export const ScreenShareProvider: React.FC<{ children: React.ReactNode }> = ({ c
       togglePreview,
       attachCanvas,
     }),
-    [canBroadcast, capabilities.viewer, screen, isBroadcaster, hostStatus, hostError, hostNotice, hostStats, preview, showPreview, hasRoomMedia, viewers, volume, muted, viewerStatus, viewerError, viewing, liveActive, liveFocused, endedNotice, lastQuality, startBroadcast, stopBroadcast, watch, stopWatching, focusStage, dismissError, setVolume, toggleMuted, switchScreen, changeQuality, togglePreview, attachCanvas]
+    [canBroadcast, broadcastUnavailable, capabilities.viewer, screen, isBroadcaster, hostStatus, hostError, hostNotice, hostStats, preview, showPreview, hasRoomMedia, viewers, volume, muted, viewerStatus, viewerError, viewing, liveActive, liveFocused, endedNotice, lastQuality, startBroadcast, stopBroadcast, watch, stopWatching, focusStage, dismissError, setVolume, toggleMuted, switchScreen, changeQuality, togglePreview, attachCanvas]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

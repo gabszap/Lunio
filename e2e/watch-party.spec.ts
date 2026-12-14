@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { SUBTITLES_URL, confirmRoomAction, createRoom, joinRoom, newUser, openParticipants, state, submitName, togglePlay, trackHls, video, waitReady } from './helpers';
+import { SUBTITLES_URL, confirmRoomAction, createRoom, joinRoom, newUser, openParticipants, revealRoomDock, state, submitName, togglePlay, trackHls, video, waitReady } from './helpers';
 
 const pickPortugueseAudio = async (page: import('@playwright/test').Page) => {
   await page.getByRole('button', { name: 'Faixas de áudio' }).click();
@@ -7,22 +7,84 @@ const pickPortugueseAudio = async (page: import('@playwright/test').Page) => {
 };
 
 test.describe('Watch Party', () => {
-  test('a barra da sala recolhe por inatividade sem uma transmissão ativa', async ({ browser }) => {
+  test('a barra da sala aparece na borda inferior sem depender de uma transmissão', async ({ browser }) => {
     const host = await newUser(browser);
     try {
       await createRoom(host.page, 'Ana');
       await waitReady(host.page);
       const dock = host.page.locator('#room-dock');
-      await host.page.mouse.move(500, 300);
+      await host.page.mouse.move(500, 300, { steps: 4 });
+      await expect(dock).toHaveAttribute('data-live-controls-hidden', 'true');
       await expect(dock).toHaveCSS('opacity', '0');
       await expect(dock).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 24)');
-      await host.page.mouse.move(520, 320);
+      await revealRoomDock(host.page);
       await expect(dock).toHaveCSS('opacity', '1');
       await expect(dock).toHaveCSS('transform', 'none');
+      await host.page.mouse.move(520, 320);
+      await expect(dock).toHaveCSS('opacity', '0');
+      await revealRoomDock(host.page);
       await host.page.locator('#btn-dock-share').click();
       await expect(host.page.getByRole('menuitem', { name: 'Link da sala' })).toBeVisible();
       await host.page.mouse.move(500, 300);
       await expect(dock).toHaveCSS('opacity', '1');
+    } finally {
+      await host.context.close();
+    }
+  });
+
+  test('em celular deitado o cabeçalho cabe em uma linha e o vídeo mantém espaço para os controles', async ({ browser }) => {
+    const host = await newUser(browser, { isMobile: true, hasTouch: true, viewport: { width: 844, height: 300 } });
+    const { page } = host;
+    try {
+      await page.addInitScript(() => Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', { value: undefined }));
+      await createRoom(page, 'Ana', SUBTITLES_URL);
+      await waitReady(page);
+      const header = page.getByRole('banner');
+      const stage = page.locator('.room-stage-container');
+      const dock = page.locator('#room-dock');
+      const members = page.locator('#room-member-strip');
+      const sidebarToggle = page.getByRole('button', { name: 'Abrir barra lateral' });
+      const link = page.getByRole('textbox', { name: 'Link para adicionar à fila' });
+      const duration = header.getByLabel('Duração da sala');
+      const headerBox = (await header.boundingBox())!;
+      const stageBox = (await stage.boundingBox())!;
+      const durationBox = (await duration.boundingBox())!;
+      const toggleBox = (await sidebarToggle.boundingBox())!;
+      const linkBox = (await link.boundingBox())!;
+      expect(headerBox.height).toBeLessThanOrEqual(44);
+      expect(durationBox.x + durationBox.width).toBeLessThanOrEqual(toggleBox.x);
+      expect(toggleBox.x + toggleBox.width).toBeLessThanOrEqual(linkBox.x);
+      expect(stageBox.height).toBeGreaterThan(170);
+
+      await stage.tap({ position: { x: 60, y: stageBox.height / 2 } });
+      await expect(dock).toHaveCSS('opacity', '1');
+      const dockBox = (await dock.boundingBox())!;
+      const membersBox = (await members.boundingBox())!;
+      expect(membersBox.x + membersBox.width).toBeLessThanOrEqual(dockBox.x);
+      expect(Math.abs(membersBox.y - dockBox.y)).toBeLessThanOrEqual(3);
+
+      await page.getByRole('button', { name: 'Legendas (C)' }).tap();
+      const subtitleMenu = page.getByRole('dialog', { name: 'Legendas', exact: true });
+      await expect(subtitleMenu).toBeVisible();
+      const menuBox = (await subtitleMenu.boundingBox())!;
+      expect(menuBox.y).toBeGreaterThanOrEqual(stageBox.y);
+      expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(stageBox.y + stageBox.height);
+      await subtitleMenu.getByRole('button', { name: 'Fechar' }).tap();
+
+      await sidebarToggle.tap();
+      await expect(page.getByRole('tab', { name: 'Chat' })).toBeVisible();
+      expect((await stage.boundingBox())!.width).toBe(stageBox.width);
+      await page.getByRole('button', { name: 'Fechar painel' }).tap();
+
+      await page.getByRole('button', { name: 'Tela cheia (F)', exact: true }).tap();
+      await expect(page.locator('[data-room-player-stage].window-fullscreen')).toBeVisible();
+      await expect(dock).toBeHidden();
+      await page.getByRole('button', { name: 'Legendas (C)' }).tap();
+      await expect(subtitleMenu).toBeVisible();
+      await expect(dock).toBeHidden();
+      await subtitleMenu.getByRole('button', { name: 'Fechar' }).tap();
+      await page.getByRole('button', { name: 'Sair da tela cheia (F)', exact: true }).tap();
+      await expect(dock).toBeVisible();
     } finally {
       await host.context.close();
     }
@@ -142,6 +204,36 @@ test.describe('Watch Party', () => {
     await guest.context.close();
   });
 
+  test('pedido aprovado entra na fila e a recusa aparece no chat', async ({ browser }) => {
+    const host = await newUser(browser);
+    const guest = await newUser(browser);
+    try {
+      const code = await createRoom(host.page, 'Ana');
+      await joinRoom(guest.page, code, 'Bia');
+      await guest.page.getByLabel('Sugerir link para a sala').fill(SUBTITLES_URL);
+      await guest.page.getByRole('button', { name: 'Enviar pedido' }).click();
+      await host.page.getByRole('tab', { name: /Pedidos/ }).click();
+      await host.page.getByRole('button', { name: 'Recusar pedido' }).click();
+      await expect(host.page.getByText('Nenhum pedido pendente.')).toBeVisible();
+      for (const page of [host.page, guest.page]) {
+        await page.getByRole('tab', { name: /Chat/ }).click();
+        await expect(page.getByText(/Ana recusou o pedido: ".*legendas.*"/i)).toBeVisible();
+      }
+
+      await guest.page.getByLabel('Sugerir link para a sala').fill(SUBTITLES_URL);
+      await guest.page.getByRole('button', { name: 'Enviar pedido' }).click();
+      await host.page.getByRole('tab', { name: /Pedidos/ }).click();
+      await host.page.getByRole('button', { name: 'Aprovar para a fila' }).click();
+      await expect(host.page.getByRole('tab', { name: /^Fila 1$/ })).toBeVisible();
+      await expect(host.page.getByText('Nenhum pedido pendente.')).toBeVisible();
+      await host.page.getByRole('tab', { name: /^Fila 1$/ }).click();
+      await expect(host.page.getByRole('region', { name: 'Fila de vídeos' }).getByRole('listitem')).toHaveCount(1);
+    } finally {
+      await host.context.close();
+      await guest.context.close();
+    }
+  });
+
   test('fila: o Host arrasta um item para outra posição e o espectador vê a nova ordem', async ({ browser }) => {
     const host = await newUser(browser);
     const guest = await newUser(browser);
@@ -156,7 +248,7 @@ test.describe('Watch Party', () => {
       await expect(host.page.getByText(`ep${n}`, { exact: true })).toBeVisible();
     }
     await guest.page.getByRole('tab', { name: /Fila/ }).click();
-    const titles = (page: typeof host.page) => page.locator('section[aria-label="Fila de vídeos"] ol li .truncate.font-semibold').allInnerTexts();
+    const titles = (page: typeof host.page) => page.getByRole('region', { name: 'Fila de vídeos' }).locator('[data-queue-title]').allInnerTexts();
     await expect.poll(() => titles(host.page)).toEqual(['ep1', 'ep2', 'ep3']);
     await expect.poll(() => titles(guest.page)).toEqual(['ep1', 'ep2', 'ep3']);
 
@@ -186,6 +278,10 @@ test.describe('Watch Party', () => {
     await host.page.keyboard.press('Escape');
     await host.page.mouse.up();
     await expect.poll(() => titles(host.page)).toEqual(['ep2', 'ep3', 'ep1']);
+
+    const guestList = guest.page.getByRole('region', { name: 'Fila de vídeos' });
+    await host.page.getByRole('button', { name: 'Remover da fila' }).first().click();
+    await expect.poll(() => titles(guest.page)).toEqual(['ep3', 'ep1']);
 
     await host.context.close();
     await guest.context.close();
@@ -243,6 +339,38 @@ test.describe('Watch Party', () => {
     await guest.context.close();
   });
 
+  test('o aviso de pausa do Host dá espaço aos menus de legenda e áudio do espectador', async ({ browser }) => {
+    const host = await newUser(browser);
+    const guest = await newUser(browser);
+    try {
+      const code = await createRoom(host.page, 'Ana', SUBTITLES_URL);
+      await joinRoom(guest.page, code, 'Bia');
+      await waitReady(guest.page);
+      const pauseNotice = guest.page.getByRole('status').filter({ hasText: 'Vídeo pausado por Ana' });
+      await expect(pauseNotice).toBeVisible();
+
+      await guest.page.getByRole('button', { name: 'Tela cheia (F)', exact: true }).click();
+      await expect(guest.page.locator(':fullscreen #video-player-root')).toBeVisible();
+      await revealRoomDock(guest.page);
+      await expect(guest.page.locator('#room-dock')).toBeHidden();
+      for (const [button, menu] of [['Legendas (C)', 'Legendas'], ['Faixas de áudio', 'Faixas de áudio']]) {
+        const toggle = guest.page.getByRole('button', { name: button, exact: true });
+        const dialog = guest.page.getByRole('dialog', { name: menu, exact: true });
+        await toggle.click();
+        await expect(dialog).toBeVisible();
+        await expect(pauseNotice).toHaveCount(0);
+        await expect(guest.page.locator('#room-dock')).toBeHidden();
+        await toggle.click();
+        await expect(dialog).toHaveCount(0);
+        await expect(pauseNotice).toBeVisible();
+      }
+      expect((await state(guest.page)).paused).toBe(true);
+    } finally {
+      await host.context.close();
+      await guest.context.close();
+    }
+  });
+
   test('expulsar tira a pessoa da sala (pode voltar) e banir expulsa na hora', async ({ browser }) => {
     const host = await newUser(browser);
     const guest = await newUser(browser);
@@ -296,12 +424,30 @@ test.describe('Watch Party', () => {
 
     // Console de logs fora da página fixa, abrindo em modal pela dock
     await expect(host.page.locator('#player-console-container')).toHaveCount(0);
+    await revealRoomDock(host.page);
+    await expect(host.page.locator('#room-dock')).toHaveAttribute('data-live-controls-hidden', 'false');
     await host.page.locator('#btn-dock-logs').click();
     await expect(host.page.locator('#player-console-container')).toBeVisible();
 
     await host.context.close();
     await guest.context.close();
   });
+});
+
+test('recolher a barra lateral libera espaço para o palco', async ({ browser }) => {
+  const host = await newUser(browser);
+  try {
+    await createRoom(host.page, 'Ana');
+    const stage = host.page.locator('.room-stage-container');
+    const original = (await stage.boundingBox())!.width;
+    await host.page.getByRole('button', { name: 'Recolher barra lateral' }).click();
+    await expect.poll(async () => (await stage.boundingBox())!.width).toBeGreaterThan(original + 250);
+
+    await host.page.getByRole('button', { name: 'Abrir barra lateral' }).click();
+    await expect.poll(async () => Math.abs((await stage.boundingBox())!.width - original)).toBeLessThan(2);
+  } finally {
+    await host.context.close();
+  }
 });
 
 // O ID do usuário é persistente (localStorage): quem foi banido não volta abrindo o link numa aba nova do mesmo navegador.

@@ -38,6 +38,7 @@ export function useNativeVideoEvents(args: {
   playerRef: RefObject<MediaPlayerInstance | null>;
   resolvedStreamUrl: string;
   source: { src: string };
+  catalogEpisodeId?: string;
   resumePrompt: { time: number; formatted: string } | null;
   isSwitchingAudioRef: MutableRefObject<boolean>;
   audioOffsetRef: MutableRefObject<number>;
@@ -58,7 +59,7 @@ export function useNativeVideoEvents(args: {
   setLiveResolution?: Dispatch<SetStateAction<string | null>>;
 }) {
   const {
-    playerRef, resolvedStreamUrl, source, resumePrompt,
+    playerRef, resolvedStreamUrl, source, catalogEpisodeId, resumePrompt,
     isSwitchingAudioRef, audioOffsetRef, totalDurationRef, isExplicitSeekingRef, pendingSeekRef, lastKnownTimeRef, wasPlayingBeforeSeekRef,
     handleSeekRef, currentChapterRef, normalizedChaptersRef,
     setBuffered, setBufferedRanges, setCurrentTime, setPaused, setIsBuffering, setResumePrompt, setLiveResolution,
@@ -191,15 +192,18 @@ export function useNativeVideoEvents(args: {
         }
       }
 
-      // Salvar progresso a cada 5 segundos; perto do fim o episódio conta como assistido e não sugere retomar
-      if (Math.floor(actualTotalTime) % 5 === 0 && actualTotalTime > 5) {
+      // O progresso por título limita as gravações internamente e detecta a conclusão em qualquer timeupdate válido.
+      if (!videoEl.seeking && !(isSwitchingAudioRef.current && isExplicitSeekingRef.current)) {
+        reportProgress(actualTotalTime, totalDurationRef.current);
+      }
+
+      // Salvar a posição por URL a cada 5 segundos para retomar links avulsos.
+      if (!catalogEpisodeId && Math.floor(actualTotalTime) % 5 === 0 && actualTotalTime > 5) {
         try {
           const total = totalDurationRef.current;
           if (total > 0 && actualTotalTime > total * 0.95) localStorage.removeItem(getProgressStorageKey(source.src));
           else localStorage.setItem(getProgressStorageKey(source.src), actualTotalTime.toString());
         } catch {}
-        // O que veio do catálogo também vira "continuar assistindo" (por título e episódio, sem o link)
-        reportProgress(actualTotalTime, totalDurationRef.current);
       }
 
       // Checar transição de capítulo usando a ref mais recente (sem closure defasada nem spam)

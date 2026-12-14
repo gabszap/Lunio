@@ -15,11 +15,13 @@ import type {
   RoomState,
   RoomMember,
   RoomMedia,
+  RoomMediaInput,
   RoomVisibility,
   RoomInitialSettings,
   ChatMessage,
   MemberPlaybackState,
   BannedMember,
+  PlaylistAddResult,
   PlaylistItem,
 } from '../types/sync';
 
@@ -46,6 +48,9 @@ export type SkipPassedListener = (start: number, target: number) => void;
 
 /** Quantas chaves da transmissão de tela o cliente guarda (a rotação troca a chave; quadros em voo ainda usam a anterior). */
 const SCREEN_KEYS_KEPT = 4;
+const PLAYLIST_ACK_TIMEOUT = 8_000;
+type PlaylistAddItem = Pick<PlaylistItem, 'url' | 'title' | 'mimeType' | 'fingerprint' | 'catalogEpisode'>;
+type PlaylistConfirmation = PlaylistAddResult | { status: 'unconfirmed' };
 
 class SyncManager implements ScreenSignals {
   private ws: WebSocket | null = null;
@@ -64,6 +69,8 @@ class SyncManager implements ScreenSignals {
   private roomState: RoomState | null = null;
   private confirmedPlayback: { generation: number } | null = null;
   private pendingMediaClear: number | null = null;
+  private playlistAddSequence = 0;
+  private pendingPlaylistAdds = new Map<string, (result: PlaylistConfirmation) => void>();
   /** Votação para pular o capítulo atual (null = nenhuma). Vem do servidor. */
   private skipVote: import('../types/sync').SkipVoteState | null = null;
   private skipVoteListeners = new Set<SkipVoteListener>();
@@ -400,6 +407,7 @@ class SyncManager implements ScreenSignals {
   }
 
   private handleDisconnect(event?: any) {
+    this.cancelPlaylistAdds();
     this.isConnected = false;
     this.isConnecting = false;
     this.stopHeartbeat();
@@ -470,6 +478,7 @@ class SyncManager implements ScreenSignals {
 
   public joinRoom(roomId: string, password?: string, initialSettings?: RoomInitialSettings) {
     const switching = Boolean(this.currentRoomId && this.currentRoomId !== roomId);
+    if (switching) this.cancelPlaylistAdds();
     this.confirmedPlayback = null;
     this.currentRoomId = roomId;
     if (password !== undefined) this.currentRoomPassword = password || undefined;
@@ -502,6 +511,7 @@ class SyncManager implements ScreenSignals {
   }
 
   public leaveRoom() {
+    this.cancelPlaylistAdds();
     this.screenCapture = null;
     const prevRoomId = this.currentRoomId || this.roomState?.roomId;
     if (this.isConnected) {
@@ -691,6 +701,11 @@ class SyncManager implements ScreenSignals {
         break;
       }
 
+      case 'playlist:add:result': {
+        this.pendingPlaylistAdds.get(msg.requestId)?.(msg.result);
+        break;
+      }
+
       case 'requests:update': {
         if (!this.roomState) return;
         this.roomState.requests = msg.requests;
@@ -876,16 +891,7 @@ class SyncManager implements ScreenSignals {
   }
 
   public emitMedia(
-    media: {
-      url: string;
-      title: string;
-      duration: number;
-      parsedTorrent?: any;
-      chapters?: any[];
-      subtitles?: any[];
-      audioTracks?: any[];
-      fingerprint?: string;
-    },
+    media: RoomMediaInput,
     initialPosition: number = 0
   ) {
     if (this.isApplyingRemoteUpdate) return;
@@ -979,9 +985,31 @@ class SyncManager implements ScreenSignals {
     return () => this.requestPlayListeners.delete(listener);
   }
 
-  public emitPlaylistAdd(item: { url: string; title: string; mimeType?: string; fingerprint?: string }) {
-    if (!this.isConnected) return;
-    this.send({ type: 'playlist:add', ...item });
+  public emitPlaylistAdd(item: PlaylistAddItem) {
+    if (!this.isConnected || !this.isRoomHost()) return false;
+    return this.send({ type: 'playlist:add', ...item });
+  }
+
+  public addPlaylistItemConfirmed(item: PlaylistAddItem, roomId: string): Promise<PlaylistConfirmation> {
+    if (!this.isConnected || this.ws?.readyState !== WebSocket.OPEN || this.currentRoomId !== roomId ||
+        this.roomState?.roomId !== roomId || !this.isRoomHost()) {
+      return Promise.resolve({ status: 'forbidden' });
+    }
+    const requestId = `add_${++this.playlistAddSequence}`;
+    return new Promise((resolve) => {
+      const finish = (result: PlaylistConfirmation) => {
+        clearTimeout(timeout);
+        this.pendingPlaylistAdds.delete(requestId);
+        resolve(result);
+      };
+      const timeout = setTimeout(() => finish({ status: 'unconfirmed' }), PLAYLIST_ACK_TIMEOUT);
+      this.pendingPlaylistAdds.set(requestId, finish);
+      if (!this.send({ type: 'playlist:add', ...item, requestId })) finish({ status: 'unconfirmed' });
+    });
+  }
+
+  private cancelPlaylistAdds() {
+    for (const finish of this.pendingPlaylistAdds.values()) finish({ status: 'unconfirmed' });
   }
 
   public emitPlaylistRemove(itemId: string) {
