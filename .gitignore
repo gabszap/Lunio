@@ -18,3 +18,7 @@ test-results/
 .cortexkit/
 .claude/
 .vscode/
+plans/
+docs/superpowers/
+.unsnooze/
+dev/

@@ -1,0 +1,19 @@
+{
+  "watch": [
+    "src/server",
+    "package.json",
+    ".env"
+  ],
+  "ext": "ts,js,mjs,json,env",
+  "ignore": [
+    "**/*.test.ts",
+    "**/*.spec.ts",
+    "**/logs/**",
+    "**/cache/**",
+    "**/.uploads/**",
+	"**/.git/**",
+    "**/node_modules/**"
+  ],
+  "delay": 1000,
+  "exec": "vite --port=3000 --host=0.0.0.0"
+}
