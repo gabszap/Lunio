@@ -199,6 +199,7 @@ export type ClientMessage =
       };
       initialPosition?: number;
     }
+  | { type: 'media:clear'; generation: number }
   | {
       type: 'playback:play';
       position: number;

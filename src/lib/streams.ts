@@ -15,6 +15,9 @@ export interface StreamOption {
   description: string;
   url: string;
   filename?: string;
+  infoHash?: string;
+  fileIndex?: number;
+  videoHash?: string;
   codecs: StreamCodecs;
   level: Playability;
   reasons: PlayabilityReason[];
@@ -68,6 +71,9 @@ export function normalizeStreams(addon: VideoAddon, raw: unknown, support: Brows
     const title = text(item.name);
     const description = text(item.description ?? item.title);
     const filename = typeof hints.filename === 'string' && hints.filename ? hints.filename : undefined;
+    const infoHash = typeof item.infoHash === 'string' && /^[0-9a-f]{40}$/i.test(item.infoHash) ? item.infoHash.toLowerCase() : undefined;
+    const fileIndex = typeof item.fileIdx === 'number' && Number.isSafeInteger(item.fileIdx) && item.fileIdx >= 0 ? item.fileIdx : undefined;
+    const videoHash = typeof hints.videoHash === 'string' && /^[0-9a-f]{16}$/i.test(hints.videoHash) ? hints.videoHash.toLowerCase() : undefined;
     const proxy = isObject(hints.proxyHeaders) && isObject(hints.proxyHeaders.request) ? hints.proxyHeaders.request : {};
     const codecs = detectCodecs({ name: title, description, filename });
     const { level, reasons } = classifyStream(
@@ -82,6 +88,9 @@ export function normalizeStreams(addon: VideoAddon, raw: unknown, support: Brows
       description,
       url: item.url,
       ...(filename ? { filename } : {}),
+      ...(infoHash ? { infoHash } : {}),
+      ...(fileIndex !== undefined ? { fileIndex } : {}),
+      ...(videoHash ? { videoHash } : {}),
       codecs,
       level,
       reasons,

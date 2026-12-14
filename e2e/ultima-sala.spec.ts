@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { createRoom, joinRoom, newUser, submitName, waitReady } from './helpers';
+import { confirmRoomAction, createRoom, joinRoom, newUser, submitName, waitReady } from './helpers';
 
 test.describe('Voltar à última sala', () => {
   test('sair para a Home mostra o cartão da sala e "Voltar" entra de novo nela', async ({ browser }) => {
@@ -9,7 +9,9 @@ test.describe('Voltar à última sala', () => {
     await joinRoom(guest.page, code, 'Bia');
     await waitReady(host.page);
 
+    await host.page.mouse.move(420, 340);
     await host.page.locator('#btn-dock-leave').click();
+    await confirmRoomAction(host.page, 'Sair');
     await expect(host.page).not.toHaveURL(/\/room\/|room=/);
 
     const card = host.page.locator('section', { hasText: `Voltar à sala ${code}` });

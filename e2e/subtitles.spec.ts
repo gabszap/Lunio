@@ -137,6 +137,34 @@ for (const format of ['srt', 'vtt'] as const) {
   });
 }
 
+test('arquivo de legenda adicionado durante a reprodução entra na lista e é ativado', async ({ browser }) => {
+  const { page, context } = await newUser(browser);
+  try {
+    await createRoom(page, 'Ana');
+    await waitReady(page);
+    await togglePlay(page);
+    await expect.poll(async () => (await state(page)).paused).toBe(false);
+    await page.locator('#btn-subtitles-toggle').click();
+    await page.getByRole('button', { name: 'Adicionar legenda', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Adicionar legenda' });
+    const chooser = page.waitForEvent('filechooser');
+    await dialog.getByRole('button', { name: /Carregar arquivo local/ }).click();
+    await (await chooser).setFiles({
+      name: 'Arquivo local.srt',
+      mimeType: 'application/x-subrip',
+      buffer: Buffer.from('1\n00:00:00,500 --> 00:00:08,000\nLegenda local\n'),
+    });
+    await expect(dialog).toBeHidden();
+    const track = page.locator('video track[label="Arquivo local.srt"]');
+    await expect(track).toBeAttached();
+    await expect.poll(() => track.evaluate((element: HTMLTrackElement) => element.track.cues?.[0] && element.track.mode)).toBe('showing');
+    await page.locator('#btn-subtitles-toggle').click();
+    await expect(page.getByRole('menuitemradio', { name: /Arquivo local.srt/, checked: true })).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
 test('HTTP 200 com HTML não libera a legenda obrigatória nem fica preparando para sempre', async ({ browser }) => {
   const { page, context } = await newUser(browser);
   await page.route(/\/api\/subtitle\?/, async (route) => {

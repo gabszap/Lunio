@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** Os controles somem 3 s depois da última interação, exceto pausado ou com um menu aberto. */
 export function useControlsVisibility(paused: boolean) {
@@ -20,6 +20,10 @@ export function useControlsVisibility(paused: boolean) {
       }, 3000);
     }
   }, [paused]);
+
+  useEffect(() => () => {
+    if (hideControlsTimeout.current !== null) window.clearTimeout(hideControlsTimeout.current);
+  }, []);
 
   const handleMenuOpenChange = useCallback(
     (open: boolean) => {

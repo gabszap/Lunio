@@ -1,6 +1,7 @@
 import type { CatalogSeriesContext, MediaPayload } from '../../types/media';
 import type { RoomInitialSettings } from '../../types/sync';
 import type { ContinueRef } from '../../lib/continueWatching';
+import type { StreamOption } from '../../lib/streams';
 
 export type SourceStep = 'upload' | 'torrent' | 'youtube' | 'drive' | 'screen' | 'stream';
 
@@ -11,6 +12,7 @@ export interface CommitOptions {
   seriesContext?: CatalogSeriesContext;
   /** Título do catálogo que toca (entra em "Continuar assistindo"); sem ele, o vídeo não é guardado lá. */
   continueRef?: ContinueRef;
+  selectedRelease?: StreamOption;
   /** Configurações iniciais ao criar uma nova sala pelo fluxo de mídia (ex.: título do Catálogo). */
   initialRoomSettings?: RoomInitialSettings;
 }

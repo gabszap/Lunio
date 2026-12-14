@@ -26,6 +26,7 @@ export interface PersistedRoom {
   /** Quando a sala foi criada (ms). JSONs antigos sem o campo fazem fallback para `savedAt`. */
   createdAt?: number;
   media: RoomMedia | null;
+  lastMediaGeneration?: number;
   playlist: PlaylistItem[];
   /** Pedidos pendentes dos espectadores. */
   requests?: PlaylistItem[];
@@ -167,6 +168,8 @@ export function parsePersistedRoom(raw: unknown): PersistedRoom | null {
     autoPauseOnBuffer,
     createdAt,
     media,
+    lastMediaGeneration: typeof r.lastMediaGeneration === 'number' && Number.isSafeInteger(r.lastMediaGeneration) && r.lastMediaGeneration >= 0
+      ? r.lastMediaGeneration : undefined,
     playlist,
     requests,
     chatHistory,

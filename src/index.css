@@ -499,9 +499,52 @@ html.is-fullscreen .player-menu-panel {
   }
 }
 
-/* Enquanto a transmissão de tela cobre o vídeo da sala, a legenda do filme não aparece por cima da tela transmitida */
+/* Quando a live tem o foco, a miniatura do vídeo fica sem legendas. */
 .screen-covering canvas.JASSUB,
 .screen-covering .JASSUB,
 .screen-covering .vds-captions {
   visibility: hidden !important;
+}
+
+.lu-live-controls {
+  transition: opacity 240ms ease, transform 240ms ease;
+}
+
+.lu-live-frame {
+  container-type: inline-size;
+}
+
+@container (max-width: 740px) {
+  .lu-host-switch-label {
+    display: none;
+  }
+}
+
+@container (max-width: 560px) {
+  .lu-host-stop-label,
+  .lu-host-stats {
+    display: none;
+  }
+}
+
+@container (max-width: 370px) {
+  .lu-host-viewers {
+    display: none;
+  }
+}
+
+.lu-live-controls[data-live-controls-hidden="true"]:not(:has(:focus-visible, [aria-expanded="true"])) {
+  opacity: 0;
+  transform: translateY(24px);
+  pointer-events: none;
+}
+
+html.is-fullscreen .lu-live-stage-bar {
+  bottom: 4.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lu-live-controls {
+    transition: none;
+  }
 }

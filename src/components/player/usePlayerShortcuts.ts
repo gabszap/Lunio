@@ -13,6 +13,7 @@ export function usePlayerShortcuts(a: {
   activeSubtitle: SubtitleTrack | null;
   detectedSubtitles: SubtitleTrack[];
   isFullscreen: boolean;
+  videoActive: boolean;
   syncStatus: { isConnected: boolean; isHost: boolean };
   skippableChapter: { targetTime: number; label: string } | null;
   /** Vídeo do YouTube: desativa o atalho de pular +90 s (N/S/O). */
@@ -37,7 +38,7 @@ export function usePlayerShortcuts(a: {
   onToggleStats?: () => void;
 }) {
   const {
-    currentTime, duration, volume, muted, paused, activeSubtitle, detectedSubtitles, isFullscreen, syncStatus, skippableChapter, isYouTube = false, onSkipVote,
+    currentTime, duration, volume, muted, paused, activeSubtitle, detectedSubtitles, isFullscreen, videoActive, syncStatus, skippableChapter, isYouTube = false, onSkipVote,
     subtitleDelay, audioDelay, lastKnownTimeRef, setSyncToast, setActiveSubtitle, triggerFullscreenVisuals,
     handlePlayToggle, handleSeek, handleVolumeChange, handleMuteToggle, handleFullscreenToggle, handleToggleAspect,
     handleToggleWatchParty, handleSubtitleDelayChange, handleAudioDelayChange, onToggleStats,
@@ -47,9 +48,13 @@ export function usePlayerShortcuts(a: {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable ||
+        target.closest?.('[role="dialog"], [role="alertdialog"]')) {
         return;
       }
+      if (e.code === 'Space' && target.closest?.('button, [role="button"]')) return;
+
+      if (!videoActive && e.code !== 'Escape' && e.code !== 'KeyF' && e.code !== 'KeyW') return;
 
       const isViewer = syncStatus.isConnected && !syncStatus.isHost;
 
@@ -175,6 +180,7 @@ export function usePlayerShortcuts(a: {
     activeSubtitle,
     detectedSubtitles,
     isFullscreen,
+    videoActive,
     syncStatus,
     skippableChapter,
     isYouTube,

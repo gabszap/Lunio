@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Ban, Check, Crown, Eye, Globe, Lock, PenLine, Settings2, Shield, UserMinus, UserX } from 'lucide-react';
 import { t } from '../../lib/i18n';
 import { roomCodeFrom } from '../../lib/roomCode';
@@ -7,6 +7,7 @@ import type { RoomMember, RoomState, RoomVisibility } from '../../types/sync';
 import { setSkipNamePrompt, shouldSkipNamePrompt } from '../UsernameModal';
 import { Avatar, Dot, IconButton, PrimaryButton, Segmented, TextButton, TextInput, cx } from '../ui';
 import { behindLabel, memberTransmitting, sortRoomMembers } from './memberUtils';
+import { RoomConfirmationContext } from './RoomConfirmation';
 
 export interface MembersTabProps {
   members: RoomMember[];
@@ -17,6 +18,7 @@ export interface MembersTabProps {
 }
 
 export const MembersTab: React.FC<MembersTabProps> = ({ members, roomState, currentUser, isHost, focusMemberId }) => {
+  const confirm = useContext(RoomConfirmationContext);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [askNameOnJoin, setAskNameOnJoin] = useState(() => !shouldSkipNamePrompt());
   const [newUsernameInput, setNewUsernameInput] = useState(() => currentUser.username);
@@ -109,27 +111,37 @@ export const MembersTab: React.FC<MembersTabProps> = ({ members, roomState, curr
   };
 
   const handleTransferHost = (memberId: string, name: string) => {
-    if (window.confirm(t('Passar o controle da sala para {name}?', { name }))) {
-      syncManager.emitTransferHost(memberId);
-    }
+    confirm({
+      title: t('Passar o controle da sala para {name}?', { name }),
+      action: t('Passar Host'),
+      onConfirm: () => syncManager.emitTransferHost(memberId),
+    });
   };
 
   const handleKick = (memberId: string, name: string) => {
-    if (window.confirm(t('Expulsar {name} da sala?', { name }))) {
-      syncManager.emitKick(memberId);
-    }
+    confirm({
+      title: t('Expulsar {name} da sala?', { name }),
+      action: t('Expulsar'),
+      danger: true,
+      onConfirm: () => syncManager.emitKick(memberId),
+    });
   };
 
   const handleBan = (memberId: string, name: string) => {
-    if (window.confirm(t('Banir {name}? A pessoa não vai conseguir voltar pra esta sala.', { name }))) {
-      syncManager.emitBan(memberId);
-    }
+    confirm({
+      title: t('Banir {name}? A pessoa não vai conseguir voltar pra esta sala.', { name }),
+      action: t('Banir'),
+      danger: true,
+      onConfirm: () => syncManager.emitBan(memberId),
+    });
   };
 
   const handleUnban = (targetUserId: string, targetUsername: string) => {
-    if (window.confirm(t('Desbanir {targetUsername} e permitir que volte pra sala?', { targetUsername }))) {
-      syncManager.emitUnban(targetUserId);
-    }
+    confirm({
+      title: t('Desbanir {targetUsername} e permitir que volte pra sala?', { targetUsername }),
+      action: t('Desbanir'),
+      onConfirm: () => syncManager.emitUnban(targetUserId),
+    });
   };
 
   return (

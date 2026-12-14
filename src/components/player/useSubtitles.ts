@@ -36,6 +36,24 @@ export function useSubtitles(args: {
   const [subtitlePreparationStatus, setSubtitlePreparationStatus] = useState<SubtitlePreparationStatus>({ stage: 'idle', updatedAt: 0 });
 
   const [activeSubtitle, setActiveSubtitle] = useState<SubtitleTrack | null>(null);
+  const previousSubtitles = useRef(initialSubtitles);
+  const addedSubtitles = useRef<SubtitleTrack[]>([]);
+  const withAddedSubtitles = (tracks: SubtitleTrack[]) =>
+    [...tracks, ...addedSubtitles.current.filter((track) => !tracks.some((known) => known.src === track.src))];
+
+  // Uma faixa adicionada pelo modal com o vídeo aberto é uma escolha local imediata.
+  useEffect(() => {
+    const previous = previousSubtitles.current;
+    previousSubtitles.current = initialSubtitles;
+    const added = initialSubtitles.filter((track) =>
+      !previous.some((previousTrack) => previousTrack.src === track.src) &&
+      !addedSubtitles.current.some((addedTrack) => addedTrack.src === track.src)
+    );
+    if (added.length === 0) return;
+    addedSubtitles.current = [...addedSubtitles.current, ...added];
+    setDetectedSubtitles(withAddedSubtitles);
+    setActiveSubtitle(added[added.length - 1]);
+  }, [initialSubtitles]);
 
   // Prompt flutuante para erro/fallback de legenda obrigatória (Gating v8)
   const [subtitleFailurePrompt, setSubtitleFailurePrompt] = useState<{
@@ -69,9 +87,10 @@ export function useSubtitles(args: {
   if (candidates.length > 0) {
     // Preserva a ordem original das faixas do container (stream index) na lista do menu
     const subs: SubtitleTrack[] = candidates.map((c) => subtitleResolver.candidateToTrack(c));
-    setDetectedSubtitles(subs);
+    setDetectedSubtitles(withAddedSubtitles(subs));
     // O "Tentar a próxima" segue o ranking, não a ordem das faixas no container
     rankedSubtitleIdsRef.current = rankedCandidates.map((c) => c.id);
+    if (addedSubtitles.current.length > 0) return;
 
     const topTrack = topCandidate
       ? (subs.find((s) => s.id === topCandidate.id) || subs[0])
@@ -95,7 +114,8 @@ export function useSubtitles(args: {
     setActiveSubtitle(topTrack);
     logger.info(`[Legenda] Escolhida automaticamente: ${topTrack.label}`);
   } else {
-    setDetectedSubtitles(initialSubtitles);
+    setDetectedSubtitles(withAddedSubtitles(initialSubtitles));
+    if (addedSubtitles.current.length > 0) return;
     setReadiness((prev) => ({
       ...prev,
       selectedSubtitle: {
@@ -109,7 +129,8 @@ export function useSubtitles(args: {
 
   /** Fonte sem inspeção (arquivo local, YouTube HLS etc.): usa as legendas informadas. */
   const applyLocalSubtitles = (tracks: SubtitleTrack[] = initialSubtitles) => {
-    setDetectedSubtitles(tracks);
+    setDetectedSubtitles(withAddedSubtitles(tracks));
+    if (addedSubtitles.current.length > 0) return;
     const defaultTrack = tracks.find((s) => s.default) || tracks[0] || null;
     setActiveSubtitle(defaultTrack);
     setReadiness((prev) => ({

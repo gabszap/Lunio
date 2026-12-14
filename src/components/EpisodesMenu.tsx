@@ -7,6 +7,7 @@ import { loadAddons, type VideoAddon } from '../lib/addons';
 import type { StreamOption, StreamTarget } from '../lib/streams';
 import { playabilityLabel, playabilityReasonText } from '../lib/streamPlayability';
 import { useStreams } from './catalog/useStreams';
+import { LastUsedReleaseBadge } from './catalog/StreamList';
 import { Badge, IconButton, Spinner, cx, useDismiss } from './ui';
 import { t } from '../lib/i18n';
 import { discordManager } from '../lib/discord';
@@ -87,7 +88,7 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
     };
   }, [targetEpisode, seriesContext]);
 
-  const { state: streamsState, retry } = useStreams(addons, streamTarget);
+  const { state: streamsState, retry, lastUsedKey } = useStreams(addons, streamTarget);
   const inDiscord = discordManager.isDiscordActivity();
 
   if (!open) return null;
@@ -184,7 +185,10 @@ export const EpisodesOverlay: React.FC<EpisodesOverlayProps> = ({
                   )}
                 >
                   <span className="flex flex-col min-w-0 flex-1 gap-1">
-                    <span className="text-[11px] text-lu-muted truncate">{option.sourceName}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="text-[11px] text-lu-muted truncate">{option.sourceName}</span>
+                      {option.key === lastUsedKey && <LastUsedReleaseBadge />}
+                    </span>
                     {option.title && (
                       <span className="text-[13px] font-semibold whitespace-pre-line break-words text-lu-text group-hover:text-lu-accent-hover transition-colors">
                         {option.title}

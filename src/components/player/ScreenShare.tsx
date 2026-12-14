@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ChevronUp, Eye, EyeOff, Film, Maximize, Minimize, MonitorOff, MonitorUp, Repeat, TriangleAlert, Users, Volume1, Volume2, VolumeX, X } from 'lucide-react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { ChevronUp, Eye, EyeOff, Maximize, Minimize, MonitorOff, MonitorUp, Repeat, TriangleAlert, Users, Volume1, Volume2, VolumeX, X } from 'lucide-react';
 import { SCREEN_QUALITIES, screenQuality, type ScreenQualityId } from '../../types/screen';
 import { qualityCost } from '../../lib/screen/quality';
 import { getLang, t } from '../../lib/i18n';
 import { Dot, GhostButton, Hint, IconButton, MenuItem, MenuPanel, Modal, ModalHeader, PrimaryButton, Spinner, cx, useDismiss } from '../ui';
 import { useScreenShare, type ScreenShareValue } from './ScreenShareContext';
+
+export const RoomControlsVisibility = createContext({ dock: true, live: true });
 
 const floatingCard = 'bg-lu-surface/90 backdrop-blur-md border border-lu-border shadow-[0_16px_40px_rgba(0,0,0,0.45)]';
 
@@ -166,7 +168,7 @@ const HostPreviewBackdrop: React.FC<{ stream: MediaStream }> = ({ stream }) => {
   useEffect(() => {
     if (ref.current) ref.current.srcObject = stream;
   }, [stream]);
-  return <video ref={ref} autoPlay muted playsInline aria-hidden="true" className="absolute inset-0 z-[5] w-full h-full bg-black object-contain pointer-events-none" />;
+  return <video id="room-host-preview" ref={ref} autoPlay muted playsInline aria-hidden="true" className="absolute inset-0 z-[5] w-full h-full bg-black object-contain pointer-events-none" />;
 };
 
 // Barra flutuante embaixo, como a dos apps de compartilhar tela: pílula escura com botões de 40 px
@@ -177,6 +179,23 @@ const barBtn = 'inline-flex items-center justify-center h-10 rounded-full text-[
 const barInfo = 'inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full bg-white/[0.08] text-[13px] text-lu-text/80 tabular whitespace-nowrap flex-none';
 
 const Divider: React.FC = () => <span className="w-px h-6 bg-lu-border mx-1 flex-none" aria-hidden="true" />;
+
+const LiveBar: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { live: visible } = useContext(RoomControlsVisibility);
+  const [hovered, setHovered] = useState(false);
+  return (
+    <div
+      className={cx(barBase, glass, 'bottom-6 lu-live-controls lu-live-stage-bar')}
+      data-live-controls-hidden={!visible && !hovered}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== 'touch') setHovered(true);
+      }}
+      onPointerLeave={() => setHovered(false)}
+    >
+      {children}
+    </div>
+  );
+};
 
 /** Tela cheia do player (o contêiner do vídeo ou da tela de espera). */
 const FullscreenButton: React.FC = () => {
@@ -242,7 +261,7 @@ const ViewersChip: React.FC<{ viewers: Array<{ id: string; username: string }> }
   const names = viewers.map((v) => v.username);
   const label = names.length ? t('Assistindo ({n}): {names}', { n: names.length, names: names.join(', ') }) : t('Ninguém assistindo ainda');
   return (
-    <div className="relative group/v flex-none" tabIndex={0} aria-label={label} role="status">
+    <div className="relative group/v flex-none lu-host-viewers" tabIndex={0} aria-label={label} role="status">
       <div className={cx(barInfo, names.length > 0 && 'text-lu-text')}>
         <Users size={15} />
         <span>{names.length}</span>
@@ -255,51 +274,50 @@ const ViewersChip: React.FC<{ viewers: Array<{ id: string; username: string }> }
 };
 
 /** Barra do Host enquanto transmite: parar, trocar a tela, qualidade, números, quem assiste, prévia e tela cheia. */
-const HostBar: React.FC<{ s: ScreenShareValue; lift: boolean }> = ({ s, lift }) => {
+const HostBar: React.FC<{ s: ScreenShareValue }> = ({ s }) => {
   const { stats } = s.host;
   const quality = s.screen?.quality ?? s.lastQuality;
   return (
-    <div className={cx(barBase, glass, lift ? 'bottom-28' : 'bottom-6')}>
-      <button type="button" onClick={s.stopBroadcast} className={cx(barBtn, 'gap-2 px-4 bg-lu-error/20 text-red-200 hover:!bg-lu-error/35 border border-lu-error/40')}>
+    <LiveBar>
+      <button type="button" aria-label={t('Parar de compartilhar')} onClick={s.stopBroadcast} className={cx(barBtn, 'gap-2 px-4 bg-lu-error/20 text-red-200 hover:!bg-lu-error/35 border border-lu-error/40')}>
         <MonitorOff size={17} />
-        <span>{t('Parar de compartilhar')}</span>
+        <span className="lu-host-stop-label">{t('Parar de compartilhar')}</span>
       </button>
       <button type="button" aria-label={t('Trocar a tela')} onClick={() => void s.switchScreen()} className={cx(barBtn, 'group/sw px-3')}>
         <Repeat size={17} />
-        <span className="max-w-0 ml-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200 group-hover/sw:max-w-[120px] group-hover/sw:ml-2 group-hover/sw:opacity-100 group-focus-visible/sw:max-w-[120px] group-focus-visible/sw:ml-2 group-focus-visible/sw:opacity-100">
+        <span className="lu-host-switch-label max-w-0 ml-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200 group-hover/sw:max-w-[120px] group-hover/sw:ml-2 group-hover/sw:opacity-100 group-focus-visible/sw:max-w-[120px] group-focus-visible/sw:ml-2 group-focus-visible/sw:opacity-100">
           {t('Trocar a tela')}
         </span>
       </button>
       <Divider />
       <QualityPicker current={quality} onPick={(id) => void s.changeQuality(screenQuality(id)!)} />
-      {stats && <span className={cx(barInfo, 'max-md:hidden')}>{t('{fps} fps · {mbps} Mbps', { fps: stats.fps, mbps: fmt(stats.mbps) })}</span>}
+      {stats && <span className={cx(barInfo, 'lu-host-stats')}>{t('{fps} fps · {mbps} Mbps', { fps: stats.fps, mbps: fmt(stats.mbps) })}</span>}
       <ViewersChip viewers={s.viewers} />
       <FullscreenButton />
-    </div>
+    </LiveBar>
   );
 };
 
-/** Liga/desliga a prévia (a imagem do player): fica no canto da imagem, fora da barra. */
+/** Esconde a prévia, sem parar a transmissão. */
 const PreviewToggle: React.FC<{ s: ScreenShareValue }> = ({ s }) => (
   <button
     type="button"
-    aria-label={s.host.showPreview ? t('Esconder a prévia') : t('Ver a prévia')}
-    title={s.host.showPreview ? t('Esconder a prévia') : `${t('Ver a prévia')}. ${t('Se você compartilha a tela inteira, a prévia aparece dentro dela (efeito espelho).')}`}
-    aria-pressed={s.host.showPreview}
+    aria-label={t('Esconder a prévia')}
+    title={t('Esconder a prévia')}
     onClick={s.togglePreview}
     className={cx('absolute top-20 right-3 z-40 inline-flex items-center justify-center w-10 h-10 rounded-full text-lu-text hover:bg-white/15 transition-colors', glass)}
   >
-    {s.host.showPreview ? <Eye size={18} /> : <EyeOff size={18} />}
+    <EyeOff size={18} />
   </button>
 );
 
-/** Barra de quem assiste: volume da transmissão, qualidade e números, tela cheia e "Voltar ao vídeo" (se a sala tem vídeo). */
-const ViewerBar: React.FC<{ s: ScreenShareValue; lift: boolean }> = ({ s, lift }) => {
+/** Barra de quem assiste: volume, qualidade e tela cheia. */
+const ViewerBar: React.FC<{ s: ScreenShareValue }> = ({ s }) => {
   const effective = s.muted ? 0 : s.volume;
   const Icon = effective === 0 ? VolumeX : effective < 0.5 ? Volume1 : Volume2;
   const percent = Math.round(effective * 100);
   return (
-    <div className={cx(barBase, glass, lift ? 'bottom-28' : 'bottom-6')}>
+    <LiveBar>
       {/* Volume: o botão muta; ao passar o mouse (ou focar) abre o controle vertical com a porcentagem */}
       <div className="relative group/vol flex-none">
         <button type="button" aria-label={s.muted ? t('Ativar o som da transmissão') : t('Silenciar a transmissão')} onClick={s.toggleMuted} className={cx(barBtn, 'w-10')}>
@@ -324,61 +342,76 @@ const ViewerBar: React.FC<{ s: ScreenShareValue; lift: boolean }> = ({ s, lift }
       </div>
       {s.screen && <span className={barInfo}>{resolutionLabel(s.screen.quality)}</span>}
       <FullscreenButton />
-      {s.hasRoomMedia && (
-        <>
-          <Divider />
-          <button type="button" onClick={s.returnToVideo} className={cx(barBtn, 'gap-2 px-3.5')}>
-            <Film size={16} />
-            <span>{t('Voltar ao vídeo')}</span>
-          </button>
-        </>
-      )}
-    </div>
+    </LiveBar>
   );
 };
 
-/**
- * Palco da transmissão, por cima do vídeo da sala (ou da tela "Nenhum vídeo"): a imagem (o canvas de quem assiste, a
- * prévia do Host), a barra de controles embaixo, o cartão "Assistir transmissão" e os avisos de conexão, erro e fim. O
- * vídeo da sala continua por baixo, mudo e sincronizado. `lift`: a sala tem a barra do player embaixo, então a nossa sobe.
- */
-export const ScreenStage: React.FC<{ lift?: boolean }> = ({ lift = false }) => {
+/** O renderizador da live permanece montado mesmo quando a faixa mostra sua miniatura. */
+export const ScreenStage: React.FC<{ onFullscreenToggle: () => void }> = ({ onFullscreenToggle }) => {
   const s = useScreenShare();
   const { status, error } = s.viewer;
   const hostLive = s.host.status === 'live';
+  const hostStarting = s.host.status === 'starting';
+  const preview = hostLive ? s.host.preview : null;
+
   const available = s.canWatch && !s.isBroadcaster && Boolean(s.screen?.live);
   const errorText = s.host.error ?? (status === 'error' ? error : null);
 
   return (
     <>
-      <canvas ref={s.attachCanvas} aria-hidden="true" className={cx('absolute inset-0 z-[5] w-full h-full bg-black object-contain', !s.covering && 'hidden')} />
+      <div className={cx(
+        'absolute inset-0 bg-black lu-live-frame',
+        !s.liveActive && 'hidden',
+        !s.liveFocused && 'invisible pointer-events-none'
+      )}>
+        <canvas
+          id="room-live-canvas"
+          ref={s.attachCanvas}
+          aria-hidden="true"
+          onDoubleClick={onFullscreenToggle}
+          className={cx('absolute inset-0 z-[5] w-full h-full bg-black object-contain', !s.viewing && 'hidden')}
+        />
+        {s.viewing && s.liveFocused && <ViewerBar s={s} />}
 
-      {hostLive && s.host.preview && s.host.showPreview && <HostPreviewBackdrop stream={s.host.preview} />}
+        {preview && s.host.showPreview && <HostPreviewBackdrop stream={preview} />}
+        {preview && !s.host.showPreview && s.liveFocused && (
+          <div className="absolute inset-0 z-[5] grid place-items-center bg-lu-bg bg-[radial-gradient(ellipse_at_center,var(--color-lu-elevated),transparent_70%)] p-5">
+            <div className="flex max-w-xs flex-col items-center gap-3 text-center">
+              <span className="inline-flex items-center gap-2 rounded-full border border-lu-border bg-lu-surface px-3 py-1 text-xs font-medium" role="status">
+                <Dot tone="error" pulse />
+                {t('Transmitindo')}
+              </span>
+              <div>
+                <p className="m-0 text-xl font-semibold">{t('Prévia oculta')}</p>
+                <p className="mt-1 mb-0 text-sm text-lu-muted">{t('Quem assiste continua vendo a sua tela.')}</p>
+              </div>
+              <GhostButton
+                onClick={s.togglePreview}
+                title={t('Se você compartilha a tela inteira, a prévia aparece dentro dela (efeito espelho).')}
+              >
+                <Eye size={16} />
+                {t('Ver a prévia')}
+              </GhostButton>
+            </div>
+          </div>
+        )}
+        {(hostStarting || (hostLive && !preview)) && (
+          <div className="absolute inset-0 z-[5] flex items-center justify-center gap-3 bg-black text-[14px]" role="status">
+            {hostStarting ? <Spinner size={20} /> : <Dot tone="error" pulse />}
+            <span>{hostStarting ? t('Conectando à transmissão…') : t('Transmitindo')}</span>
+          </div>
+        )}
 
-      {s.covering && status === 'connecting' && (
-        <div className="absolute inset-0 z-[6] flex items-center justify-center gap-3 text-[14px] pointer-events-none" role="status">
-          <Spinner size={20} />
-          <span>{t('Conectando à transmissão…')}</span>
-        </div>
-      )}
+        {s.viewing && status === 'connecting' && (
+          <div className="absolute inset-0 z-[6] flex items-center justify-center gap-3 text-[14px] pointer-events-none" role="status">
+            <Spinner size={20} />
+            <span>{t('Conectando à transmissão…')}</span>
+          </div>
+        )}
 
-      {s.host.status === 'starting' && (
-        <div className={cx(barBase, glass, 'bottom-6 px-4 py-2.5 text-[13px] gap-3')} role="status">
-          <Spinner size={16} />
-          <span>{t('Conectando à transmissão…')}</span>
-        </div>
-      )}
-      {hostLive && <HostBar s={s} lift={lift} />}
-      {hostLive && s.host.preview && <PreviewToggle s={s} />}
-      {s.covering && <ViewerBar s={s} lift={lift} />}
-
-      {available && !s.covering && status !== 'error' && (
-        <div className={cx('absolute top-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-4 rounded-[16px] px-4 py-3 max-w-[calc(100%-32px)]', floatingCard)}>
-          <Dot tone="error" pulse />
-          <span className="text-[14px] font-medium">{t('O Host está transmitindo a tela')}</span>
-          <PrimaryButton onClick={s.watch}>{t('Assistir transmissão')}</PrimaryButton>
-        </div>
-      )}
+        {hostLive && s.liveFocused && <HostBar s={s} />}
+        {preview && s.host.showPreview && s.liveFocused && <PreviewToggle s={s} />}
+      </div>
 
       {errorText && (
         <div className={cx('absolute top-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-[16px] px-4 py-3 max-w-[calc(100%-32px)]', floatingCard)} role="alert">

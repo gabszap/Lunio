@@ -29,6 +29,7 @@ import type { PlaylistItem, RoomInitialSettings } from './types/sync';
 import { logger } from './lib/logger';
 import { clearLastRoom, saveLastRoom } from './lib/lastRoom';
 import { refFromSeriesContext, startPlayback, type CatalogRef } from './lib/continueWatching';
+import { rememberLastUsedRelease } from './lib/lastUsedRelease';
 import { describeSourceForLog } from './lib/mediaLog';
 import { shareableFingerprint } from './lib/media';
 import { discordManager, DiscordContextState } from './lib/discord';
@@ -342,7 +343,13 @@ export default function App() {
     });
 
     const unsubMedia = syncManager.subscribeMedia((media, _generation, _triggeredBy, username) => {
-      if (media && !syncManager.isRoomHost()) {
+      if (!media) {
+        currentUrlRef.current = '';
+        setCurrentPayload(EMPTY_PAYLOAD);
+        setAutoPlayNext(false);
+        updateSeriesContext(null);
+        startPlayback(null);
+      } else if (!syncManager.isRoomHost()) {
         startPlayback(null);
         setCurrentPayload({
           url: media.url,
@@ -483,6 +490,9 @@ export default function App() {
     // O menu de episódios só vale para o vídeo que veio de um episódio do catálogo; qualquer outro (link colado, filme, envio) o zera
     updateSeriesContext(options.seriesContext ?? null);
     startPlayback(options.continueRef ?? null); // só o que veio do catálogo vira "continuar assistindo" (e abre de onde parou)
+    if (options.continueRef && options.selectedRelease) {
+      void rememberLastUsedRelease(options.continueRef, options.selectedRelease);
+    }
     if (options.recent) setRecentStreams((prev) => pushRecentStream(prev, merged.url, merged.title || ''));
     logger.info(`[Mídia] Abrindo "${merged.title}" (${describeSourceForLog(merged.url)})`);
 
@@ -510,6 +520,7 @@ export default function App() {
       {
         seriesContext: context,
         continueRef: context ? refFromSeriesContext(context) : movie,
+        selectedRelease: stream,
         initialRoomSettings: !isHostingRoom()
           ? { ...(roomName ? { name: roomName } : {}), visibility: 'public' }
           : undefined,
@@ -582,8 +593,10 @@ export default function App() {
   const addSubtitle = (track: SubtitleTrack) => {
     if (subtitleModal === 'pending') {
       setPendingSubtitles((prev) => [...prev, track]);
-    } else {
-      setCurrentPayload((prev) => ({ ...prev, subtitles: [...(prev.subtitles || []), track] }));
+    } else if (subtitleModal === 'current') {
+      setCurrentPayload((prev) => prev.url && prev.url === currentPayload.url
+        ? { ...prev, subtitles: [...(prev.subtitles || []), track] }
+        : prev);
     }
   };
 
