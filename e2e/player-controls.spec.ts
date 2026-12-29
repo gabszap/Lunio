@@ -294,6 +294,31 @@ test('abas da Home e da barra lateral da sala animam indicador deslizante e troc
     const clipInitial = await sidebarIndicator.evaluate((el) => getComputedStyle(el).clipPath);
     expect(clipInitial).toContain('inset(');
 
+    const readPillAlignmentError = () =>
+      sidebar.evaluate((aside) => {
+        const list = aside.querySelector('[role="tablist"]') as HTMLElement | null;
+        const ind = aside.querySelector('.lu-pill-indicator') as HTMLElement | null;
+        const active = aside.querySelector('[role="tab"][aria-selected="true"]') as HTMLElement | null;
+        if (!list || !ind || !active) return null;
+        const match = getComputedStyle(ind).clipPath.match(
+          /inset\(\s*([\d.]+)px\s+([\d.]+)px\s+([\d.]+)px\s+([\d.]+)px/
+        );
+        if (!match) return null;
+        const [, , rightStr, , leftStr] = match;
+        const expectedLeft = active.offsetLeft;
+        const expectedRight = Math.max(0, list.clientWidth - (active.offsetLeft + active.offsetWidth));
+        return Math.max(Math.abs(parseFloat(leftStr) - expectedLeft), Math.abs(parseFloat(rightStr) - expectedRight));
+      });
+
+    await expect.poll(readPillAlignmentError).toBeLessThanOrEqual(2);
+
+    // Recolhe e reabre a barra lateral: o seletor deve permanecer alinhado na aba ativa sem precisar clicar em outra aba
+    await page.getByRole('button', { name: 'Recolher barra lateral' }).click();
+    await expect.poll(async () => (await sidebar.boundingBox())?.width ?? 999).toBeLessThan(10);
+    await page.getByRole('button', { name: 'Abrir barra lateral' }).click();
+    await expect.poll(async () => (await sidebar.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(358);
+    await expect.poll(readPillAlignmentError).toBeLessThanOrEqual(2);
+
     await sidebar.getByRole('tab', { name: /Membros/ }).click();
     await expect.poll(() => sidebarIndicator.evaluate((el) => getComputedStyle(el).clipPath)).not.toBe(clipInitial);
     await expect(sidebar.locator('.lu-tab-panel-right')).toBeVisible();

@@ -206,6 +206,8 @@ export const RoomSidebar: React.FC<RoomSidebarProps> = ({
         open ? 'pointer-events-auto' : 'pointer-events-none'
       )}
     >
+      {/* Largura fixa interna no desktop evita espremer as abas e o conteúdo enquanto a barra anima entre 0 e 360px. */}
+      <div className={cx('flex flex-col flex-1 min-h-0 w-full', !isFullscreen && 'lg:w-[358px]')}>
       {/* Cabeçalho compacto com botão de fechar quando em tela cheia ou drawer (< lg) */}
       <div
         className={cx(
@@ -326,6 +328,7 @@ export const RoomSidebar: React.FC<RoomSidebarProps> = ({
           )}
         </>
       )}
+      </div>
     </aside>
   );
 };

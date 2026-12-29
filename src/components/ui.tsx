@@ -277,19 +277,29 @@ export function Segmented<T extends string>({
 
 /** Calcula `clip-path: inset(...)` do indicador deslizante acompanhando o botão ativo e redimensionamentos. */
 export function useSlidingPill<T extends string>(activeKey: T, radius: number, layoutKey?: string | number) {
-  const listRef = useRef<HTMLDivElement>(null);
+  const listElRef = useRef<HTMLDivElement | null>(null);
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const buttonRefs = useRef<Map<T, HTMLButtonElement>>(new Map());
   const refCallbacks = useRef<Map<T, (el: HTMLButtonElement | null) => void>>(new Map());
   const [clipPath, setClipPath] = useState<string | null>(null);
   const [animated, setAnimated] = useState(false);
 
+  const listRef = useCallback((el: HTMLDivElement | null) => {
+    listElRef.current = el;
+    setListEl(el);
+    if (!el) {
+      setClipPath(null);
+      setAnimated(false);
+    }
+  }, []);
+
   const measure = useCallback(() => {
-    const list = listRef.current;
+    const list = listElRef.current;
     const activeBtn = buttonRefs.current.get(activeKey);
     if (!list || !activeBtn) return;
     const w = list.clientWidth;
     const h = list.clientHeight;
-    if (w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0 || activeBtn.offsetWidth <= 0 || activeBtn.offsetHeight <= 0) return;
     const top = Math.max(0, activeBtn.offsetTop);
     const left = Math.max(0, activeBtn.offsetLeft);
     const right = Math.max(0, w - (left + activeBtn.offsetWidth));
@@ -299,19 +309,23 @@ export function useSlidingPill<T extends string>(activeKey: T, radius: number, l
 
   useLayoutEffect(() => {
     measure();
-    if (!animated) {
-      const id = requestAnimationFrame(() => setAnimated(true));
-      return () => cancelAnimationFrame(id);
-    }
-  }, [measure, animated, layoutKey]);
+  }, [measure, listEl, layoutKey]);
 
   useEffect(() => {
-    const list = listRef.current;
-    if (!list || typeof ResizeObserver === 'undefined') return;
+    if (!clipPath || animated) return;
+    const id = requestAnimationFrame(() => setAnimated(true));
+    return () => cancelAnimationFrame(id);
+  }, [clipPath, animated]);
+
+  useEffect(() => {
+    if (!listEl || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => measure());
-    ro.observe(list);
+    ro.observe(listEl);
+    for (const btn of buttonRefs.current.values()) {
+      ro.observe(btn);
+    }
     return () => ro.disconnect();
-  }, [measure]);
+  }, [listEl, measure, layoutKey]);
 
   const setButtonRef = useCallback((key: T) => {
     let cb = refCallbacks.current.get(key);
