@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isEndingChapter, shouldShowNextEpisodePrompt } from './chapters';
+import { buildTimelineSegments, isEndingChapter, shouldShowNextEpisodePrompt } from './chapters';
 import type { Chapter } from '../types/media';
 
 describe('isEndingChapter', () => {
@@ -38,5 +38,69 @@ describe('shouldShowNextEpisodePrompt', () => {
 
   it('não dispara fallback em vídeos curtos (<= 30 s) sem capítulo de encerramento', () => {
     expect(shouldShowNextEpisodePrompt(25, 30, [])).toBe(false);
+  });
+});
+
+describe('buildTimelineSegments', () => {
+  it('preenche abertura fria antes do primeiro capítulo mantendo cobertura total', () => {
+    const chapters: Chapter[] = [
+      { startTime: 283, endTime: 381, title: 'OP' },
+      { startTime: 381, endTime: 1620, title: 'Content' },
+    ];
+    const segments = buildTimelineSegments(chapters, 1620);
+    expect(segments).toEqual([
+      { start: 0, end: 283 },
+      { start: 283, end: 381 },
+      { start: 381, end: 1620 },
+    ]);
+    const total = segments.reduce((sum, s) => sum + (s.end - s.start), 0);
+    expect(total).toBe(1620);
+  });
+
+  it('preenche intervalos entre capítulos e trecho final após o último capítulo', () => {
+    const chapters: Chapter[] = [
+      { startTime: 90, endTime: 180, title: 'OP' },
+      { startTime: 1300, endTime: 1390, title: 'ED' },
+    ];
+    expect(buildTimelineSegments(chapters, 1440)).toEqual([
+      { start: 0, end: 90 },
+      { start: 90, end: 180 },
+      { start: 180, end: 1300 },
+      { start: 1300, end: 1390 },
+      { start: 1390, end: 1440 },
+    ]);
+  });
+
+  it('normaliza capítulos sobrepostos ou fora de ordem sem ultrapassar a duração', () => {
+    const chapters: Chapter[] = [
+      { startTime: 0, endTime: 1440, title: 'Full' },
+      { startTime: 300, endTime: 400, title: 'B' },
+      { startTime: 90, endTime: 180, title: 'A' },
+    ];
+    const segments = buildTimelineSegments(chapters, 1440);
+    expect(segments).toEqual([
+      { start: 0, end: 90 },
+      { start: 90, end: 180 },
+      { start: 180, end: 300 },
+      { start: 300, end: 400 },
+      { start: 400, end: 1440 },
+    ]);
+  });
+
+  it('ignora ruído sub-epsilon nas bordas e entre fronteiras adjacentes', () => {
+    const chapters: Chapter[] = [
+      { startTime: 0.04, endTime: 89.98, title: 'OP' },
+      { startTime: 90.02, endTime: 1439.9, title: 'Ep' },
+    ];
+    expect(buildTimelineSegments(chapters, 1440)).toEqual([
+      { start: 0, end: 89.98 },
+      { start: 89.98, end: 1440 },
+    ]);
+  });
+
+  it('retorna segmento único quando não há capítulos ou a duração é inválida', () => {
+    expect(buildTimelineSegments([], 600)).toEqual([{ start: 0, end: 600 }]);
+    expect(buildTimelineSegments([{ startTime: 0, endTime: 600, title: 'Full' }], 600)).toEqual([{ start: 0, end: 600 }]);
+    expect(buildTimelineSegments([{ startTime: 10, endTime: 20, title: 'OP' }], 0)).toEqual([{ start: 0, end: 1 }]);
   });
 });
