@@ -140,6 +140,63 @@ export function getSkippableChapter(currentTime: number, chapters: Chapter[]): S
   return null;
 }
 
+export interface TimelineSegment {
+  start: number;
+  end: number;
+}
+
+/**
+ * Particiona `[0, duration]` em segmentos contíguos e sem sobreposição a partir das fronteiras dos capítulos.
+ * Garante que o trilho de capítulos cubra 100% da duração mesmo quando há trechos sem capítulo (abertura fria,
+ * intervalos entre capítulos, créditos finais) ou capítulos sobrepostos/fora de ordem.
+ */
+export function buildTimelineSegments(chapters: Chapter[], duration: number): TimelineSegment[] {
+  const safeDuration = duration > 0 && Number.isFinite(duration) ? duration : 1;
+  if (!chapters || chapters.length === 0 || !(duration > 0 && Number.isFinite(duration))) {
+    return [{ start: 0, end: safeDuration }];
+  }
+
+  const eps = Math.min(0.5, safeDuration * 0.005);
+  const rawBoundaries: number[] = [];
+
+  for (const chap of chapters) {
+    if (Number.isFinite(chap.startTime) && chap.startTime > eps && chap.startTime < safeDuration - eps) {
+      rawBoundaries.push(chap.startTime);
+    }
+    if (
+      chap.endTime !== undefined &&
+      Number.isFinite(chap.endTime) &&
+      chap.endTime > eps &&
+      chap.endTime < safeDuration - eps
+    ) {
+      rawBoundaries.push(chap.endTime);
+    }
+  }
+
+  rawBoundaries.sort((a, b) => a - b);
+
+  const points: number[] = [0];
+  for (const t of rawBoundaries) {
+    if (t - points[points.length - 1] > eps) {
+      points.push(t);
+    }
+  }
+  if (safeDuration - points[points.length - 1] > eps) {
+    points.push(safeDuration);
+  } else {
+    points[points.length - 1] = safeDuration;
+  }
+
+  const segments: TimelineSegment[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    if (points[i + 1] > points[i]) {
+      segments.push({ start: points[i], end: points[i + 1] });
+    }
+  }
+
+  return segments.length > 0 ? segments : [{ start: 0, end: safeDuration }];
+}
+
 export function formatTime(seconds: number): string {
   if (isNaN(seconds) || seconds < 0) return '00:00';
   const total = Math.floor(seconds);

@@ -1,7 +1,7 @@
 import React, { useState, useRef, useCallback } from 'react';
 import { Check } from 'lucide-react';
 import { Chapter } from '../types/media';
-import { formatTime, getCurrentChapter } from '../lib/chapters';
+import { buildTimelineSegments, formatTime, getCurrentChapter, type TimelineSegment } from '../lib/chapters';
 import { t } from '../lib/i18n';
 
 interface ChapterTimelineProps {
@@ -12,11 +12,6 @@ interface ChapterTimelineProps {
   chapters: Chapter[];
   onSeek: (time: number) => void;
   disabled?: boolean;
-}
-
-interface Segment {
-  start: number;
-  end: number;
 }
 
 /**
@@ -42,18 +37,10 @@ export const ChapterTimeline: React.FC<ChapterTimelineProps> = ({
   const displayTime = dragTime !== null ? dragTime : currentTime;
   const progressPercent = Math.min(100, Math.max(0, (displayTime / safeDuration) * 100));
 
-  const ranges: Segment[] =
+  const ranges: TimelineSegment[] =
     bufferedRanges && bufferedRanges.length > 0 ? bufferedRanges : buffered > 0 ? [{ start: 0, end: buffered }] : [];
 
-  const segments: Segment[] =
-    chapters.length > 1 && duration > 0
-      ? chapters
-          .map((c, idx) => ({
-            start: Math.max(0, c.startTime),
-            end: Math.min(safeDuration, c.endTime ?? chapters[idx + 1]?.startTime ?? safeDuration),
-          }))
-          .filter((s) => s.end > s.start)
-      : [{ start: 0, end: safeDuration }];
+  const segments = buildTimelineSegments(chapters, duration);
 
   const calculateTimeFromEvent = useCallback(
     (clientX: number): number => {
@@ -167,15 +154,24 @@ export const ChapterTimeline: React.FC<ChapterTimelineProps> = ({
         </div>
       )}
 
-      <div className="flex gap-[3px] w-full h-1 group-hover/tl:h-1.5 transition-[height] duration-150">
-        {segments.map((seg) => {
+      <div className="relative w-full h-1 group-hover/tl:h-1.5 transition-[height] duration-150">
+        {segments.map((seg, segIdx) => {
           const len = seg.end - seg.start;
+          const leftPct = (seg.start / safeDuration) * 100;
+          const widthPct = (len / safeDuration) * 100;
+          const insetLeft = segIdx > 0 ? 1.5 : 0;
+          const insetRight = segIdx < segments.length - 1 ? 1.5 : 0;
+          const insetTotal = insetLeft + insetRight;
           const playedPct = Math.min(100, Math.max(0, ((displayTime - seg.start) / len) * 100));
           return (
             <div
               key={`${seg.start}-${seg.end}`}
-              className="relative min-w-0 h-full rounded-sm overflow-hidden bg-lu-elevated"
-              style={{ flex: `${len} 1 0` }}
+              data-timeline-segment
+              className="absolute top-0 bottom-0 rounded-sm overflow-hidden bg-lu-elevated"
+              style={{
+                left: insetLeft > 0 ? `calc(${leftPct}% + ${insetLeft}px)` : `${leftPct}%`,
+                width: insetTotal > 0 ? `max(0px, calc(${widthPct}% - ${insetTotal}px))` : `${widthPct}%`,
+              }}
             >
               {ranges.map((r, idx) => {
                 const from = Math.max(r.start, seg.start);
@@ -189,7 +185,12 @@ export const ChapterTimeline: React.FC<ChapterTimelineProps> = ({
                   />
                 );
               })}
-              <div id="timeline-played-bar" className="absolute left-0 top-0 bottom-0 bg-lu-accent" style={{ width: `${playedPct}%` }} />
+              <div
+                id={segIdx === 0 ? 'timeline-played-bar' : undefined}
+                data-timeline-played-bar
+                className="absolute left-0 top-0 bottom-0 bg-lu-accent"
+                style={{ width: `${playedPct}%` }}
+              />
             </div>
           );
         })}
